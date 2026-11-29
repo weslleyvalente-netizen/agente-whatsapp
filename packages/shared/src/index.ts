@@ -42,6 +42,8 @@ export * from './silence-retirement.js';
 export * from './stalled-negotiation.js';
 export * from './throttle.js';
 export * from "./business-calendar.js";
+export * from "./holidays-br.js";
+export * from "./exception-triage.js";
 export * from "./lead-distribution.js";
 
 export * from "./call-log.js";
@@ -57,6 +59,7 @@ export * from "./business-hours-form.js";
 export * from "./customer-nudge.js";
 export * from "./funnel-link.js";
 export * from "./evolution-status.js";
+export * from "./uazapi/translate.js";
 export * from "./chat-media.js";
 
 export * from "./sla-nudge.js";
@@ -65,6 +68,9 @@ export * from "./waiting-on-sync.js";
 export * from "./evolution-instances.js";
 export * from "./send-failure-alert.js";
 export * from "./silent-connection.js";
+export * from "./provider-health.js";
 export * from "./stale-message-guard.js";
 export * from "./stale-message-guard-core.js";
 export * from "./sales-attendance.js";
+export * from "./commitments.js";
+export * from "./proposal-metrics.js";

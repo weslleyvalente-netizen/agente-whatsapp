@@ -51,7 +51,7 @@ export interface AttendanceWorkRow {
  return_at?: string | null; ignored?: boolean;
  action_at?: string | null;
  business_calendar?: BusinessCalendar;
- tasks: Array<{ due_date: string; type?: string; created_at?: string }>;
+ tasks: Array<{ due_date: string; due_time?: string | null; type?: string; created_at?: string; commitment_kind?: string | null }>;
  messages: AttendanceMessageState[];
 }
 const normalized = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -85,7 +85,9 @@ export function classifyAttendanceWork(row: AttendanceWorkRow, now: string): { g
  const today = new Date(now).toLocaleDateString('en-CA', { timeZone: calendar.timeZone });
  if (row.frozen_until && row.frozen_until > today) return none;
  const coveredFollowups = new Set(['customer_nudge','customer_unresponsive','proposal_followup','stalled_negotiation','vehicle_followup','consortium_followup','financing_followup','libera_cred_resumption','return_customer','scheduled_callback']);
- const due = row.tasks.filter(t=>!(row.action_at && row.return_at && row.next_action_due_date && t.created_at && Date.parse(t.created_at)<=Date.parse(row.action_at) && coveredFollowups.has(t.type??''))).map(t => t.due_date).filter(d => d <= today).sort()[0];
+ const localTime=new Intl.DateTimeFormat('en-GB',{timeZone:calendar.timeZone,hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(now));
+ const due = row.tasks.filter(t=>!(t.commitment_kind!=='return_customer' && row.action_at && row.return_at && row.next_action_due_date && t.created_at && Date.parse(t.created_at)<=Date.parse(row.action_at) && coveredFollowups.has(t.type??'')))
+  .filter(t=>t.due_date<today || t.due_date===today && (!t.due_time || t.due_time<=localTime)).map(t => t.due_date).sort()[0];
  // Exact scheduled time takes precedence over its date-only mirror on the opportunity.
  const exactReturn = row.return_at && new Date(row.return_at).toLocaleDateString('en-CA',{timeZone:calendar.timeZone})===row.next_action_due_date ? row.return_at : null;
  const returnDue = exactReturn ? Date.parse(exactReturn) <= Date.parse(now) : !!row.next_action_due_date && row.next_action_due_date <= today;

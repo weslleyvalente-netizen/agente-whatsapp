@@ -77,3 +77,10 @@
 - UI final: fechamento explícito na última etapa; passivo >7 dias separado dentro de cada um dos mesmos três grupos. Sem quarta coluna.
 - QA: Playwright em 1365x950 e 390x844 com dados fictícios; sem overflow horizontal, ações não mudaram de posição ao rolar mensagens, POST simulado de ação retornou sucesso. Prévia temporária removida; screenshots em /Users/weslleyvalente/Agente IA/entregas/fila-atendimento.
 - Entrega: branch feat/fila-atendimento em /private/tmp/carta-atendimento. Sem push, deploy, migração/ativação em produção ou mensagem a cliente.
+
+- Integração 29/11: origin/main atualizado por fetch, dc2c9bd (#131), incorporado localmente. Preservadas as rotinas de compromissos, encerramento, anulação, rodízio e saúde do provedor. Conflitos de page.tsx e exports resolvidos sem retirar recursos existentes.
+- Adaptação de compatibilidade: nova fila respeita commitment_kind de promessa real e due_time; impede somente novo lembrete genérico de proposta para negócio aberto coberto, preservando propostas sem negócio. Inclui encaminhamento sistema_sem_resposta na espera de primeiro atendimento. Novos testes reproduziram falhas antes das correções.
+- Verificação após integração: API 1271 testes, web 285, shared 976 e testes focais de banco 43 passaram; worker precisa reinstalar dependência PGlite já declarada no lockfile atual. Instalação sem mudança de versões. Verificação final em andamento.
+
+- Integração validada: API 1271, web 285, shared 976, worker 666 e banco focal 43 testes passaram. Typecheck em todos os pacotes: exit 0. Dependência PGlite do worker atual reinstalada conforme lockfile (falha anterior era somente módulo ausente).
+- Revisão de integração: preservado fallback de proposal_followup para proposta sem negócio; só negócios abertos cobertos pela fila suprimem o lembrete duplicado. Regressão reproduzida e corrigida. Nenhum achado importante pendente na revisão.

@@ -34,6 +34,16 @@ export interface OrganizationSettings {
   sales_low_intent_cadence_started_at?: string;
   sales_low_intent_final_delay_hours?: number;
   sales_low_intent_closing_message?: string;
+  // Cliente que volta depois de negócio fechado: card novo só com intenção comercial. Desligada por padrão;
+  // modo 'shadow' (padrão) só grava a decisão em returning_customer_decisions; 'write' cria o card.
+  returning_customer_card_enabled?: boolean;
+  returning_customer_card_mode?: "shadow" | "write";
+  // Gatilhos anteriores a este instante nunca são avaliados (sem varredura retroativa ao ligar).
+  returning_customer_card_started_at?: string;
+  // Encerramento automático depois de 3 follow-ups sem resposta. Desligado por padrão.
+  no_reply_closure_enabled?: boolean;
+  no_reply_closure_started_at?: string;
+  no_reply_closure_wait_hours?: number;
   scheduled_ad_closure_enabled?: boolean;
   // Cancela, uma vez por dia, tarefas automáticas de silêncio que não precisam de atendimento humano. Desligada por padrão.
   silence_task_auto_retire_enabled?: boolean;
@@ -49,6 +59,19 @@ export interface OrganizationSettings {
   // Cria um negócio no funil quando a IA encaminha para humano e o contato não tem negócio. Ligado a menos que seja false explícito.
   handoff_card_enabled?: boolean;
   sla_alert_escalation_enabled?: boolean;
+  /** Push aos gestores (owner/admin) quando uma conversa ENTRA em exceção de distribuição (uma vez por entrada). Opt-in: só com `true` (e com push ligado). */
+  exception_manager_push_enabled?: boolean;
+  // P0a (exceção de SLA): TUDO desligado por padrão. `exception_alerts_mode` off|shadow|on (só "on" envia; "shadow" só registra o que enviaria).
+  // `exception_alerts_activated_at` (ISO) é obrigatório para qualquer aviso: exceções criadas ANTES dele nunca geram aviso (sem retroativo).
+  // Os DESTINATÁRIOS não ficam aqui (qualquer membro lê settings): ver tabela exception_alert_recipients (só service role).
+  exception_alerts_mode?: "off" | "shadow" | "on";
+  exception_alerts_activated_at?: string;
+  // Painel de triagem (urgentes / respondidas / obsoletas). Ausente/false = painel antigo, sem mudança visual.
+  exception_triage_panel_enabled?: boolean;
+  /** Fase C: resposta do vendedor (record_human_message) fecha a exceção aberta da conversa como "answered_by_seller". Ausente/false = como hoje. */
+  exception_auto_resolve_enabled?: boolean;
+  /** Fase C: encaminhamento repetido com atendimento humano ativo (aceito + mensagem do vendedor nas últimas 24 h) não reinicia o rodízio. Ausente/false = como hoje. */
+  repeat_handoff_keeps_assignment_enabled?: boolean;
   // ISO: quando a chave acima foi ligada. A escalada só considera estouros posteriores a isto (e de no máximo 24 h).
   sla_alert_escalation_activated_at?: string;
   owner_lookback_days?: number;
@@ -77,6 +100,16 @@ export interface OrganizationSettings {
   needs_reply_queue_user_ids?: string[];
   // Lembrete "Cutucar cliente": tarefa ao vendedor dono quando ele falou por último e o cliente sumiu (1, 3 e 7 dias úteis). Desligado por padrão.
   customer_nudge_enabled?: boolean;
+  /** Rotina "commitments" (5 min): lembrete interno de proposta em 30 min e promessas do vendedor com prazo. Desenho 2026-11-22. */
+  commitments_enabled?: boolean;
+  /** Prazo padrão (min úteis) da promessa "vou verificar / te retorno". 15–600; padrão 120. */
+  promise_default_minutes?: number;
+  /** Cliente que escreveu e ninguém respondeu (nem a IA), sem dono: entra no rodízio. */
+  escape_distribution_enabled?: boolean;
+  /** Contato @lid antigo assume o número real quando o próprio WhatsApp manda o par. */
+  lid_auto_merge_enabled?: boolean;
+  /** Cards "Urgente" (cliente esperando a loja) no topo de "Cliente respondeu". */
+  urgent_cards_enabled?: boolean;
   // "Cutucar cliente" com a consolidação de tarefas por negócio ligada: o lembrete vira UMA pendência na tarefa consolidada do negócio.
   // Só === true liga; sem ele, org com consolidação ligada continua sem cutucar (comportamento anterior, sem disparo na implantação).
   customer_nudge_consolidated_enabled?: boolean;
@@ -120,6 +153,8 @@ export interface OrganizationSettings {
   evolution_monitor_enabled?: boolean;
   /** Alerta de conexão muda (Evolution 'open' sem receber mensagens de clientes): "off" (padrão/ausente), "shadow" (só registra o que enviaria, sem notificar) ou "on" (registra e avisa gestores por push, canal independente do WhatsApp). Qualquer outro valor = off. */
   silent_connection_alert_mode?: "off" | "shadow" | "on";
+  /** Monitor de saúde do provedor (UAZAPI): conexão, mensagens na UAZAPI que não chegaram ao CRM, webhook parado e fila represada. "off" (padrão/ausente), "shadow" (só registra em silent_connection_alerts, sem notificar) ou "on" (registra e avisa gestores por push). Qualquer outro valor = off. */
+  provider_health_monitor_mode?: "off" | "shadow" | "on";
   /** Proteção contra mensagem atrasada de cliente (lote entregue depois de queda da conexão): "off" (padrão/ausente), "shadow" (só registra; a IA responde como hoje) ou "on" (a IA NÃO responde a mensagem mais velha que o limite; chama humano). Qualquer outro valor = off. */
   stale_message_guard_mode?: "off" | "shadow" | "on";
   /** Idade máxima (min, 5–1440, padrão 20) pelo timestamp original do WhatsApp para a mensagem ainda ser tratada como atual. */

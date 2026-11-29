@@ -23,14 +23,14 @@ export async function getAttendanceSalesRows(db: SupabaseClient, org: string, ow
  const contacts = [...new Set<string>(visible.map(o => o.contact_id))];
  const states: Array<AttendanceMessageState & { contact_id: string }> = [];
  const actions: Array<{ opportunity_id: string; return_at: string; created_at: string }> = [];
- const tasks: Array<{ opportunity_id: string | null; contact_id: string; due_date: string; type: string; created_at: string; consolidated_pendencies: Array<{ type: string; due_date: string; added_at?: string }> }> = [];
+ const tasks: Array<{ opportunity_id: string | null; contact_id: string; due_date: string; due_time: string | null; commitment_kind: string | null; type: string; created_at: string; consolidated_pendencies: Array<{ type: string; due_date: string; added_at?: string }> }> = [];
  for (let i = 0; i < contacts.length; i += 100) {
   const batch = contacts.slice(i, i + 100);
   const ids = visible.filter(o => batch.includes(o.contact_id)).map(o => o.id);
   const [messages, logs, openTasks] = await Promise.all([
    db.rpc('sales_attendance_message_state', { p_org: org, p_contacts: batch }),
    fetchAllPages<any>(async (from, to) => { const { data, error } = await db.from('sales_attendance_actions').select('opportunity_id,return_at,created_at').eq('organization_id', org).in('opportunity_id', ids).order('created_at', { ascending: false }).order('request_id').range(from, to); if (error) throw error; return data ?? []; }),
-   fetchAllPages<any>(async (from, to) => { const { data, error } = await db.from('tasks').select('opportunity_id,contact_id,due_date,type,created_at,consolidated_pendencies').eq('organization_id', org).in('contact_id', batch).in('status', ['pending','in_progress','rescheduled']).order('id').range(from, to); if (error) throw error; return data ?? []; }),
+   fetchAllPages<any>(async (from, to) => { const { data, error } = await db.from('tasks').select('opportunity_id,contact_id,due_date,due_time,commitment_kind,type,created_at,consolidated_pendencies').eq('organization_id', org).in('contact_id', batch).in('status', ['pending','in_progress','rescheduled']).order('id').range(from, to); if (error) throw error; return data ?? []; }),
   ]);
   if (messages.error) throw messages.error;
   states.push(...(messages.data ?? [])); actions.push(...logs); tasks.push(...openTasks);
@@ -38,6 +38,6 @@ export async function getAttendanceSalesRows(db: SupabaseClient, org: string, ow
  const latest = new Map<string, {return_at:string;created_at:string}>(); for (const a of actions) if (!latest.has(a.opportunity_id)) latest.set(a.opportunity_id, a);
  return visible.map(o => ({ ...o, return_at: latest.get(o.id)?.return_at ?? null, action_at: latest.get(o.id)?.created_at ?? null,
   messages: states.filter(s => s.contact_id === o.contact_id),
-  tasks: tasks.filter(t => t.opportunity_id === o.id || !t.opportunity_id && t.contact_id === o.contact_id).flatMap(t => t.consolidated_pendencies?.length ? t.consolidated_pendencies.map(p=>({...p,created_at:p.added_at??t.created_at})) : [{ type: t.type, due_date: t.due_date, created_at:t.created_at }]),
+  tasks: tasks.filter(t => t.opportunity_id === o.id || !t.opportunity_id && t.contact_id === o.contact_id).flatMap(t => t.consolidated_pendencies?.length ? t.consolidated_pendencies.map(p=>({...p,created_at:p.added_at??t.created_at,commitment_kind:t.commitment_kind})) : [{ type: t.type, due_date: t.due_date,due_time:t.due_time,commitment_kind:t.commitment_kind, created_at:t.created_at }]),
  }));
 }

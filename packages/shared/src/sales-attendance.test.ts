@@ -93,3 +93,8 @@ it('reagendamento substitui lembrete antigo do mesmo acompanhamento e preserva d
  expect(classifyAttendanceWork(scheduled,'2026-11-28T13:00:00Z').group).toBeNull();
  expect(classifyAttendanceWork({...scheduled,tasks:[{type:'awaiting_customer_cpf',due_date:'2026-11-27',created_at:'2026-11-26T12:00:00Z'}]},'2026-11-28T13:00:00Z').group).toBe('followup');
 });
+it('promessa explícita de retorno é preservada e respeita a hora combinada',()=>{
+ const scheduled=row({action_at:'2026-11-28T12:00:00Z',return_at:'2026-11-30T18:00:00Z',next_action_due_date:'2026-11-30',tasks:[{type:'return_customer',commitment_kind:'return_customer',due_date:'2026-11-28',due_time:'15:00:00',created_at:'2026-11-26T12:00:00Z'}]});
+ expect(classifyAttendanceWork(scheduled,'2026-11-28T13:00:00Z').group).toBeNull();
+ expect(classifyAttendanceWork(scheduled,'2026-11-28T18:00:00Z').group).toBe('followup');
+});

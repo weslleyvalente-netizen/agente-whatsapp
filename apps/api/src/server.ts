@@ -4,6 +4,8 @@ import cors from "@fastify/cors";
 import { invalidateSalesWorkspaceCacheOnWrite } from "./services/sales-workspace.service.js";
 import evolutionWebhookRoutes from "./routes/webhooks/evolution.js";
 import wixLeadWebhookRoutes from "./routes/webhooks/wix-lead.js";
+import uazapiWebhookRoutes from "./routes/webhooks/uazapi.js";
+import { requestLogSerializer } from "./lib/log-serializers.js";
 import messageSendRoutes from "./routes/messages/send.js";
 import messageSendAudioRoutes from "./routes/messages/send-audio.js";
 import messageSendAttachmentRoutes from "./routes/messages/send-attachment.js";
@@ -12,6 +14,7 @@ import messageMediaUrlRoutes from "./routes/messages/media-url.js";
 import profilePictureUrlsRoutes from "./routes/contacts/profile-picture-urls.js";
 import adTouchesRoutes from "./routes/contacts/ad-touches.js";
 import instanceRoutes from "./routes/instances/index.js";
+import instanceUazapiRoutes from "./routes/instances/uazapi.js";
 import knowledgeDocumentRoutes from "./routes/knowledge/documents.js";
 import knowledgeFaqRoutes from "./routes/knowledge/faqs.js";
 import costRoutes from "./routes/costs/index.js";
@@ -25,6 +28,7 @@ import opportunityRoutes from "./routes/opportunities/index.js";
 import messageSuggestionRoutes from "./routes/opportunities/message-suggestion.js";
 import callLogRoutes from "./routes/call-logs/index.js";
 import leadDistributionRoutes from "./routes/lead-distribution/index.js";
+import exceptionTriageRoutes from "./routes/lead-distribution/exception-triage.js";
 import pushRoutes from "./routes/push/index.js";
 import recoverMessagesRoutes from "./routes/admin/recover-messages.js";
 import healthRoutes from "./routes/health/index.js";
@@ -32,11 +36,12 @@ import { startHealthMonitor } from "./services/health-monitor.js";
 import { startAutoRecover } from "./services/auto-recover.js";
 import { startEvolutionMonitor } from "./services/evolution-monitor.js";
 import { getSilentMonitorStatus, startSilentConnectionAlert } from "./services/silent-connection-alert.js";
+import { getProviderMonitorStatus, startProviderHealthMonitor } from "./services/provider-health-monitor.js";
 
 import financingRoutes from './routes/financing/index.js';
 import manualFinancingRoutes from './routes/manual-financing/index.js';
 
-const server = Fastify({ logger: true });
+const server = Fastify({ logger: { serializers: { req: requestLogSerializer } } });
 
 if (!process.env.WEBHOOK_SECRET) {
   server.log.warn("WEBHOOK_SECRET is not set: webhook verification is off and message recovery keeps no original timestamps");
@@ -57,13 +62,14 @@ server.register(cors, { origin: true, methods: ["GET", "HEAD", "PUT", "PATCH", "
 // Health check
 server.get("/health", async () => {
   // monitors: só estados em memória (sem dados de cliente); permite conferir, sem acesso ao painel, que o monitor "conexão muda" está no ar e ciclando.
-  return { status: "ok", timestamp: new Date().toISOString(), monitors: { silentConnection: getSilentMonitorStatus() } };
+  return { status: "ok", timestamp: new Date().toISOString(), monitors: { silentConnection: getSilentMonitorStatus(), providerHealth: getProviderMonitorStatus() } };
 });
 
 // Routes
 server.register(financingRoutes);
 server.register(manualFinancingRoutes);
 server.register(evolutionWebhookRoutes);
+server.register(uazapiWebhookRoutes);
 server.register(wixLeadWebhookRoutes);
 server.register(messageSendRoutes);
 server.register(messageSendAudioRoutes);
@@ -73,6 +79,7 @@ server.register(messageMediaUrlRoutes);
 server.register(profilePictureUrlsRoutes);
 server.register(adTouchesRoutes);
 server.register(instanceRoutes);
+server.register(instanceUazapiRoutes);
 server.register(knowledgeDocumentRoutes);
 server.register(knowledgeFaqRoutes);
 server.register(costRoutes);
@@ -86,6 +93,7 @@ server.register(messageSuggestionRoutes);
 server.register(callLogRoutes);
 server.register(invitationRoutes);
 server.register(leadDistributionRoutes);
+server.register(exceptionTriageRoutes);
 server.register(pushRoutes);
 server.register(recoverMessagesRoutes);
 server.register(healthRoutes);
@@ -102,6 +110,7 @@ const start = async () => {
   // Registro periódico do estado da conexão do Evolution (chave settings.evolution_monitor_enabled, desligada por padrão).
   startEvolutionMonitor(server.log);
   startSilentConnectionAlert(server.log); // desligado por padrão (settings.silent_connection_alert_mode: off | shadow | on); em off não toca a tabela de alertas
+  startProviderHealthMonitor(server.log); // desligado por padrão (settings.provider_health_monitor_mode: off | shadow | on); em off não consulta a UAZAPI
 };
 
 start().catch((err) => {

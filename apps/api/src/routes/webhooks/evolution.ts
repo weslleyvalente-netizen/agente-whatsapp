@@ -3,6 +3,7 @@ import {
   evolutionWebhookPayloadSchema,
   identifyLeadOrigin,
   resolveGreetingFilterConfig,
+  lidPairOf,
   isGreetingOrShortConfirmation,
   matchPendingOutboundMessage,
   shouldRunAiAfterHours,
@@ -28,6 +29,8 @@ import {
   stampMessageMetadata,
   applyMessageDeliveryStatus,
   mergeMessageMetadata,
+  adoptLidContact,
+  findPhoneByLid,
 } from "@aula-agente/database";
 import { CHAT_MEDIA_MAX_BYTES, evaluateMessageAge, parseDeclaredFileLength } from "@aula-agente/shared";
 import { samePhoneNumber, shouldRefreshProfilePicture, isEvolutionStatusEvent, parseEvolutionStatusUpdate } from "@aula-agente/shared";
@@ -106,6 +109,17 @@ export function contactMessageMetadata(durationSeconds: number | undefined, mess
 }
 
 export const REPLAY_TIMESTAMP_HEADER = "x-replay-original-timestamp";
+// Repasse interno da rota /webhooks/uazapi (evento já autenticado e traduzido). Só vale com o token aleatório do processo.
+export const PROVIDER_RELAY_HEADER = "x-provider-relay";
+export function isProviderRelay(headers: Record<string, unknown>): boolean {
+  return headers[PROVIDER_RELAY_HEADER] === REPLAY_TOKEN;
+}
+// Cada instância tem UM provedor ativo (evolution_instances.provider; ausente = "evolution"). Eventos do outro provedor são ignorados:
+// com os dois aparelhos conectados no mesmo número, isso evita gravar a mesma mensagem duas vezes e acionar a IA duas vezes.
+function eventFromActiveProvider(instance: { provider?: string | null }, headers: Record<string, unknown>): boolean {
+  const active = instance.provider === "uazapi" ? "uazapi" : "evolution";
+  return active === (isProviderRelay(headers) ? "uazapi" : "evolution");
+}
 // Modo "só gravar" da recuperação: grava a mensagem (com o horário original) mas NÃO a encaminha à IA. Usado para clientes
 // que já foram respondidos (pelo celular da loja ou pela IA) depois da mensagem perdida. Mesmas exigências do cabeçalho acima.
 // Limite de tempo do registro do anúncio no webhook (consulta + gravação). Mutável só para os testes.
@@ -273,9 +287,11 @@ export default async function evolutionWebhookRoutes(app: FastifyInstance) {
         // O aviso pode chegar antes de o evolution_message_id ser gravado (o worker/eco grava
         // depois do envio): se a mensagem ainda não existe, tenta de novo em segundo plano.
         const log = request.log;
+        const headers = request.headers as Record<string, unknown>;
         void (async () => {
           try {
             const instance = await getInstanceByInstanceId(getAdminClient(), update.instance);
+            if (!eventFromActiveProvider(instance, headers)) return;
             for (let attempt = 0; attempt <= STATUS_RETRY_DELAYS_MS.length; attempt++) {
               const found = await applyMessageDeliveryStatus(getAdminClient(), {
                 organizationId: instance.organization_id,
@@ -335,6 +351,10 @@ export default async function evolutionWebhookRoutes(app: FastifyInstance) {
         return reply.status(200).send({ ok: true, skipped: "unknown_instance" });
       }
 
+      if (!eventFromActiveProvider(instance, request.headers as Record<string, unknown>)) {
+        return reply.status(200).send({ ok: true, skipped: "inactive_provider" });
+      }
+
       // Check if instance has an active agent
       if (!instance.active_agent_id) {
         request.log.warn({ instanceId }, "Instance has no active agent");
@@ -346,7 +366,18 @@ export default async function evolutionWebhookRoutes(app: FastifyInstance) {
 
       // Contatos @lid: usa o número real de remoteJidAlt; sem alt, o mapa lid -> telefone (cache + Evolution).
       // Nunca lança: na falha segue com o remoteJid (ver resolveEvolutionPhone).
-      const phone = await lidPhoneResolver.resolve(payload.data.key, instance.instance_name, instance.phone_number);
+      let phone = await lidPhoneResolver.resolve(payload.data.key, instance.instance_name, instance.phone_number);
+      // Configurações da organização, lidas no máximo uma vez e só quando o @lid precisa delas.
+      let orgSettingsMemo: Promise<{ lid_auto_merge_enabled?: boolean }> | null = null;
+      const orgSettings = () => (orgSettingsMemo ??= getOrganizationById(getAdminClient(), organizationId).then((o) => o.settings ?? {}));
+      // @lid já juntado que volta sem o número junto: usa o contato que guardou o @lid (não cria outro contato @lid). Nunca lança.
+      if (phone.endsWith("@lid")) {
+        try {
+          if ((await orgSettings()).lid_auto_merge_enabled === true) phone = (await findPhoneByLid(getAdminClient(), organizationId, phone)) ?? phone;
+        } catch (err) {
+          request.log.error({ err, organizationId }, "Failed to look up phone by @lid — processing normally");
+        }
+      }
 
       // Contatos ignorados (Fase 1): a number the organization explicitly
       // told the system to ignore — e.g. a third party's own WhatsApp bot
@@ -371,6 +402,20 @@ export default async function evolutionWebhookRoutes(app: FastifyInstance) {
       }
       if (ignoredContact && ignoredContact.retention_mode === "no_store") {
         return reply.status(200).send({ ok: true, skipped: "ignored_contact" });
+      }
+
+      // Contato @lid antigo que reaparece com o número real (par do próprio WhatsApp): o @lid assume o número (ou é juntado ao
+      // contato real) ANTES de achar a conversa, para o cliente continuar com o mesmo vendedor e histórico. Nunca lança.
+      const lidPair = lidPairOf(payload.data.key, phone, instance.phone_number);
+      if (lidPair) {
+        try {
+          if ((await orgSettings()).lid_auto_merge_enabled === true) {
+            const result = await adoptLidContact(getAdminClient(), organizationId, lidPair.lid, lidPair.phone);
+            if (result !== "none") request.log.info({ event: "lid_contact_adopted", organizationId, result, last4: lidPair.phone.slice(-4) }, "lid contact adopted");
+          }
+        } catch (err) {
+          request.log.error({ err, organizationId }, "Failed to adopt @lid contact — processing normally");
+        }
       }
 
       // Ensure conversation exists

@@ -87,7 +87,7 @@ LANGUAGE sql STABLE SECURITY INVOKER SET search_path=public,pg_temp AS $$
  FROM public.conversations c
  LEFT JOIN LATERAL(SELECT m.content,m.created_at FROM public.messages m WHERE m.organization_id=p_org AND m.conversation_id=c.id AND m.role='contact' ORDER BY m.created_at DESC LIMIT 1)lc ON true
  LEFT JOIN LATERAL(SELECT m.created_at AS at FROM public.messages m WHERE m.organization_id=p_org AND m.conversation_id=c.id AND m.role='human_agent' AND m.evolution_message_id IS NOT NULL AND coalesce(m.metadata->>'send_failed_at','')='' AND coalesce(m.metadata->>'after_hours_pending','')='' ORDER BY m.created_at DESC LIMIT 1)h ON true
- LEFT JOIN LATERAL(SELECT max(he.handed_at) AS at FROM public.handoff_events he WHERE he.organization_id=p_org AND he.conversation_id=c.id AND he.trigger_type='request_human' AND he.handed_at>coalesce(h.at,'-infinity'::timestamptz))ho ON true
+ LEFT JOIN LATERAL(SELECT max(he.handed_at) AS at FROM public.handoff_events he WHERE he.organization_id=p_org AND he.conversation_id=c.id AND he.trigger_type IN('request_human','painel_manual','sistema_sem_resposta') AND he.handed_at>coalesce(h.at,'-infinity'::timestamptz))ho ON true
  LEFT JOIN LATERAL(SELECT min(m.created_at) AS at,(array_agg(left(m.content,1000) ORDER BY m.created_at DESC))[1:20] AS contents,count(*)>20 AS truncated FROM public.messages m WHERE m.organization_id=p_org AND m.conversation_id=c.id AND m.role='contact' AND m.created_at>coalesce(h.at,'-infinity'::timestamptz))u ON true
  WHERE c.organization_id=p_org AND c.contact_id=ANY(p_contacts) AND cardinality(p_contacts)<=100 AND c.status IN('open','waiting');
 $$;

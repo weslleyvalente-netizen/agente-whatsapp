@@ -58,12 +58,18 @@ export interface LeadAssignment {
   accepted_via: LeadAcceptedVia | null;
   first_human_message_at: string | null;
   first_human_message_by: string | null;
+  /** Assumida (botão/1ª mensagem do painel) e ainda sem resposta confirmada: continua no acompanhamento de SLA. Ver 20261119130000. */
+  awaiting_first_response: boolean;
   previous_assignment_id: string | null;
   next_assignment_id: string | null;
   exception_reason: LeadExceptionReason | null;
   resolved_at: string | null;
   resolved_by: string | null;
   resolution: string | null;
+  /** Fase C: vendedor que fica responsável quando a atribuição é uma exceção (rodízio esgotado). Ausente antes da migração 20261127140000. */
+  responsible_rep_id?: string | null;
+  /** Fase C: cliente voltou a escrever num atendimento ativo (encaminhamento repetido absorvido, sem reiniciar o rodízio). */
+  last_customer_followup_at?: string | null;
   origin_source: string | null;
   operation: string | null;
   product_model: string | null;

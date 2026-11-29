@@ -93,3 +93,8 @@ it('RPCs e histórico não são expostos a usuários anônimos', async () => {
  const [p] = await q("select has_function_privilege('anon','record_sales_attendance_action(uuid,uuid,uuid,uuid,text,timestamptz)','EXECUTE') as execute,has_table_privilege('authenticated','sales_attendance_actions','SELECT') as read");
  expect(p).toEqual({ execute: false, read: false });
 });
+it('encaminhamento da varredura de silêncio também é primeiro atendimento pendente',async()=>{
+ await q("insert into handoff_events(organization_id,conversation_id,trigger_type) values($1,$2,'sistema_sem_resposta')",[org,conversation]);
+ const state=(await q('select * from sales_attendance_message_state($1,$2::uuid[])',[org,[contact]]))[0];
+ expect(state.had_human_reply).toBe(false);expect(state.pending_handoff_at).not.toBeNull();
+});
