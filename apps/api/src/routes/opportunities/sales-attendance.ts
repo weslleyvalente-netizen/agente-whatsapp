@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { isValidStage, isBusinessOpen, resolveBusinessCalendar, suggestAttendanceReturn } from '@aula-agente/shared';
-import { getAdminClient, getAttendanceSalesRows, getOpportunityById, getOrganizationById, recordAttendanceSalesAction } from '@aula-agente/database';
+import { getAdminClient, getAttendanceSalesRows, getOpportunityById, getOrganizationById, recordAttendanceSalesAction, listSalesReps } from '@aula-agente/database';
 import { isManager } from '../../lib/lead-visibility.js';
 
 const actionSchema = z.object({ request_id: z.string().uuid(), action: z.string().min(1).max(60), return_at: z.string().datetime({ offset: true }).optional() });
@@ -14,7 +14,9 @@ export default async function salesAttendanceRoutes(app: FastifyInstance) {
   const db = getAdminClient(); const org = await getOrganizationById(db, orgId);
   if (org.settings.sales_attendance_pilot_enabled !== true) return { enabled: false, rows: [] };
   const calendar = resolveBusinessCalendar(org.settings.business_calendar);
-  return { enabled: true, calendar, suggested_return_at: suggestAttendanceReturn(new Date(), calendar), rows: (await getAttendanceSalesRows(db, orgId, isManager(member.role) ? undefined : request.user.id)).map(row=>({...row,business_calendar:calendar})) };
+  const [rows,reps] = await Promise.all([getAttendanceSalesRows(db, orgId, isManager(member.role) ? undefined : request.user.id),listSalesReps(db,orgId)]);
+  const ownerNames = new Map(reps.map(rep=>[rep.user_id,rep.display_name]));
+  return { enabled: true, calendar, suggested_return_at: suggestAttendanceReturn(new Date(), calendar), rows: rows.map(row=>({...row,owner_name:row.owner_id?ownerNames.get(row.owner_id)??null:null,business_calendar:calendar})) };
  });
  app.post<{ Params: { opportunityId: string } }>('/opportunities/:opportunityId/sales-attendance-action', async (request, reply) => {
   const parsed = actionSchema.safeParse(request.body);
