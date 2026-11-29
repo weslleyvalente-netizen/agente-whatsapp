@@ -45,3 +45,7 @@ Suíte completa com pacotes sequenciais e até dois workers por pacote passou se
 Integração local sobre origin/main dc2c9bd (#131), preservando anulação de negócio, responsáveis do rodízio e rotinas de retorno existentes. Promessas explícitas (commitment_kind=return_customer) não são suprimidas por um reagendamento genérico e respeitam due_time. A rotina de compromissos continua registrando propostas e métricas; só deixa de gerar outro lembrete genérico de proposta quando a nova fila cobre um negócio aberto. Propostas sem negócio mantêm o fallback antigo. Encaminhamentos sistema_sem_resposta entram na coluna de primeiro atendimento.
 
 Validação após integrar #131: API 1271, web 285, shared 976 e worker 666 testes passaram; 43 testes focais de banco passaram (incluindo a migração nova e coordenação de lembretes). Typecheck global sem erros. O teste de integração de push com PGlite também passou após instalar dependências do lockfile atualizado.
+
+## Revisão pré-ativação com dados reais
+
+Ver `validacao-fila-atendimento-2026-11-29.md`. A leitura de conversas inclui contexto terminal para preservar recusas; só open/waiting entram como mensagem atual. Pedido real sem handoff não fica indefinidamente apenas com a IA, e conversa encerrada com negócio aberto exige revisão do próximo passo, sem envio ou encerramento automático. Sem data/tarefa, a regra aguarda a próxima abertura de dia útil. Revisar os 49 negócios sem dono antes de atribuição histórica; a nova tela os expõe ao gestor.

@@ -84,3 +84,6 @@
 
 - Integração validada: API 1271, web 285, shared 976, worker 666 e banco focal 43 testes passaram. Typecheck em todos os pacotes: exit 0. Dependência PGlite do worker atual reinstalada conforme lockfile (falha anterior era somente módulo ausente).
 - Revisão de integração: preservado fallback de proposal_followup para proposta sem negócio; só negócios abertos cobertos pela fila suprimem o lembrete duplicado. Regressão reproduzida e corrigida. Nenhum achado importante pendente na revisão.
+
+- Validação real pré-ativação: 804 negócios/799 contatos projetados localmente; 29 lacunas adicionais cobertas (22 sem primeiro atendimento confirmado/handoff, 7 conversa encerrada com negócio aberto). Contexto terminal preservado para não cobrar recusa. 49 negócios sem owner_id apenas sinalizados, sem atribuição automática. Dados de conversa ficaram exclusivamente em temporário local; documento versionado contém agregados.
+- Regressões finais: política 45 testes focais/981 compartilhados no total, migração 16 testes SQL, web 285, API focal 6; typecheck global exit0. Nenhuma alteração em produção.

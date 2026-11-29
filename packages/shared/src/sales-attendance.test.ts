@@ -98,3 +98,27 @@ it('promessa explícita de retorno é preservada e respeita a hora combinada',()
  expect(classifyAttendanceWork(scheduled,'2026-11-28T13:00:00Z').group).toBeNull();
  expect(classifyAttendanceWork(scheduled,'2026-11-28T18:00:00Z').group).toBe('followup');
 });
+it('negócio com dono e pedido real não fica indefinidamente só com a IA sem primeiro atendimento',()=>{
+ const lead=row({created_at:'2026-11-10T12:00:00Z',messages:[{conversation_id:'v',had_human_reply:false,pending_handoff_at:null,waiting_since:'2026-11-11T12:00:00Z',latest_customer_at:'2026-11-11T12:00:00Z',latest_customer_content:'Quero uma carta para comprar um carro',unanswered_contents:['Quero uma carta para comprar um carro']}]});
+ expect(classifyAttendanceWork(lead,now)).toMatchObject({group:'new',reason:'Revisar primeiro atendimento'});
+});
+it('primeiro atendimento em qualificação pela IA aguarda próximo dia útil e respeita retorno futuro',()=>{
+ const lead=row({messages:[{conversation_id:'v',had_human_reply:false,pending_handoff_at:null,waiting_since:'2026-11-27T12:00:00Z',latest_customer_at:'2026-11-27T12:00:00Z',unanswered_contents:['Quero uma carta']} ]});
+ expect(classifyAttendanceWork(lead,'2026-11-27T15:00:00Z').group).toBeNull();
+ expect(classifyAttendanceWork(lead,'2026-11-30T12:00:00Z').group).toBe('new');
+ expect(classifyAttendanceWork({...lead,frozen_until:'2026-12-10'},'2026-11-30T12:00:00Z').group).toBeNull();
+});
+it('negócio aberto sem tarefa ou retorno volta para revisão mesmo com conversa já encerrada',()=>{
+ expect(classifyAttendanceWork(row({messages:[],last_interaction_at:'2026-11-05T12:00:00Z'}),now)).toMatchObject({group:'followup',reason:'Definir próximo passo do negócio'});
+ expect(classifyAttendanceWork(row({messages:[],last_interaction_at:'2026-11-27T12:00:00Z'}),'2026-11-27T13:00:00Z').group).toBeNull();
+});
+it('não cobra primeiro atendimento só por clique de anúncio ou cortesia da IA',()=>{
+ const lead=row({messages:[{conversation_id:'v',had_human_reply:false,pending_handoff_at:null,waiting_since:'2026-11-10T12:00:00Z',latest_customer_at:'2026-11-10T12:00:00Z',unanswered_contents:['[Cliente veio de um anúncio: Cartas]', 'Obrigado']} ]});
+ expect(classifyAttendanceWork(lead,now).group).toBeNull();
+});
+it('preserva recusa de conversa encerrada em vez de gerar retomada comercial',()=>{
+ const closed=row({last_interaction_at:'2026-11-05T12:00:00Z',messages:[{conversation_id:'v',conversation_status:'resolved',had_human_reply:true,pending_handoff_at:null,waiting_since:'2026-11-05T12:00:00Z',latest_customer_content:'Não tenho interesse',latest_customer_at:'2026-11-05T12:00:00Z',unanswered_contents:['Não tenho interesse']} ]});
+ expect(classifyAttendanceWork(closed,now).group).toBeNull();
+ const accepted={...closed,messages:[{...closed.messages[0],latest_customer_content:'Qual a entrada?',unanswered_contents:['Qual a entrada?']}]};
+ expect(classifyAttendanceWork(accepted,now)).toMatchObject({group:'followup',reason:'Definir próximo passo do negócio'});
+});

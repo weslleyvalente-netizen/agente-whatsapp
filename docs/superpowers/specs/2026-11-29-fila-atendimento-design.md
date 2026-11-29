@@ -22,6 +22,8 @@ Uma linha por contato, negócios relacionados acessíveis e identificados. A aç
 
 Uma pergunta não desaparece porque houve vinte mensagens posteriores ou porque o texto veio cortado. Conteúdo truncado indica necessidade de revisão. Resposta humana confirmada exige id de envio e ausência de falha/pendência de envio. IA não conclui a execução de providência humana apenas por enviar texto genérico.
 
+Conferência de 29/11 com a carteira real: pedido substantivo sem encaminhamento nem atendimento humano, sem data/tarefa e com dono volta para revisão do primeiro atendimento na próxima abertura de dia útil. Negócio aberto sem próximo passo também volta para revisão quando sua conversa já encerrou, preservando o conteúdo terminal para não converter recusa/adiamento em nova cobrança comercial. Ver `docs/validacao-fila-atendimento-2026-11-29.md`.
+
 ## Barra junto ao compositor
 
 Etapa atual, ação principal contextual, Agendar retorno e Mais ações. Sempre fora da área rolável das mensagens. Áudio, anexos e digitação continuam acessíveis no celular. Não mostrar todas as etapas lado a lado.

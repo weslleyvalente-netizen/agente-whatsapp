@@ -98,3 +98,9 @@ it('encaminhamento da varredura de silêncio também é primeiro atendimento pen
  const state=(await q('select * from sales_attendance_message_state($1,$2::uuid[])',[org,[contact]]))[0];
  expect(state.had_human_reply).toBe(false);expect(state.pending_handoff_at).not.toBeNull();
 });
+it('preserva contexto terminal para não transformar recusa encerrada em novo follow-up',async()=>{
+ await q("update conversations set status='resolved' where id=$1",[conversation]);
+ await q("insert into messages(organization_id,conversation_id,role,content) values($1,$2,'contact','Não tenho interesse')",[org,conversation]);
+ const state=(await q('select * from sales_attendance_message_state($1,$2::uuid[])',[org,[contact]]))[0];
+ expect(state).toMatchObject({conversation_status:'resolved',latest_customer_content:'Não tenho interesse'});
+});

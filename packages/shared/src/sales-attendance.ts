@@ -35,6 +35,7 @@ export function primaryAttendanceAction(operation: Operation, stage: string): st
 }
 export interface AttendanceMessageState {
  conversation_id: string;
+ conversation_status?: string;
  had_human_reply: boolean;
  latest_human_reply_at?: string | null;
  latest_customer_content?: string | null;
@@ -51,6 +52,7 @@ export interface AttendanceWorkRow {
  return_at?: string | null; ignored?: boolean;
  action_at?: string | null;
  business_calendar?: BusinessCalendar;
+ last_interaction_at?: string | null;
  tasks: Array<{ due_date: string; due_time?: string | null; type?: string; created_at?: string; commitment_kind?: string | null }>;
  messages: AttendanceMessageState[];
 }
@@ -73,8 +75,10 @@ export function classifyAttendanceWork(row: AttendanceWorkRow, now: string): { g
  if (!OPERATIONS.includes(row.operation as Operation) || row.status !== 'open' || !row.owner_id || row.ignored) return none;
  const refused = (m: AttendanceMessageState) => /^(?:ja comprei|desisti|nao tenho interesse|pode encerrar|pode deixar para depois|deixa para depois)(?: obrigad[oa])?$/.test(normalized(m.latest_customer_content ?? ''));
  const declined = (m: AttendanceMessageState) => refused(m) && !(row.action_at && m.latest_customer_at && row.action_at > m.latest_customer_at);
- const activeMessages = row.messages.filter(m=>!declined(m));
- if (row.messages.length && !activeMessages.length) return { ...none, reason:'Revisar encerramento ou adiamento na carteira' };
+ const currentMessages=row.messages.filter(m=>!m.conversation_status||['open','waiting'].includes(m.conversation_status));
+ const activeMessages = currentMessages.filter(m=>!declined(m));
+ const latestClosed=row.messages.filter(m=>!!m.conversation_status&&!['open','waiting'].includes(m.conversation_status)).sort((a,b)=>Date.parse(b.latest_customer_at??b.latest_human_reply_at??row.created_at)-Date.parse(a.latest_customer_at??a.latest_human_reply_at??row.created_at))[0];
+ if (currentMessages.length && !activeMessages.length || !currentMessages.length && latestClosed && declined(latestClosed)) return { ...none, reason:'Revisar encerramento ou adiamento na carteira' };
  const waiting = activeMessages.filter(m => !refused(m) && m.waiting_since && (m.had_human_reply || m.pending_handoff_at) && (!m.had_human_reply || m.unanswered_truncated || needsAttendanceReply(m.unanswered_contents)))
   .sort((a, b) => a.waiting_since!.localeCompare(b.waiting_since!));
  const reply = waiting.find(m => m.had_human_reply);
@@ -97,10 +101,21 @@ export function classifyAttendanceWork(row: AttendanceWorkRow, now: string): { g
   since: due ? `${due}T00:00:00-03:00` : exactReturn ?? `${row.waiting_on_until ?? row.next_action_due_date ?? row.frozen_until}T00:00:00-03:00`,
  };
  if (!row.return_at && !row.next_action_due_date && !row.waiting_on_until && !row.frozen_until && !row.tasks.length) {
+  // A failed/missing handoff must not strand an owned business indefinitely.
+  // Give the AI the current business day to qualify; review real interest next business opening.
+  const unserved = activeMessages.filter(m=>!m.had_human_reply && !m.pending_handoff_at && (m.unanswered_truncated || needsAttendanceReply(m.unanswered_contents ?? [])))
+   .map(m=>({message:m,reviewAt:suggestAttendanceReturn(new Date(m.latest_customer_at ?? m.waiting_since ?? row.created_at),calendar)}))
+   .filter(m=>Date.parse(m.reviewAt)<=Date.parse(now)).sort((a,b)=>Date.parse(a.reviewAt)-Date.parse(b.reviewAt))[0];
+  if(unserved)return {group:'new',reason:'Revisar primeiro atendimento',since:unserved.reviewAt};
   const human = activeMessages.map(m=>m.latest_human_reply_at).filter((at):at is string=>!!at).sort().at(-1);
   if (human) {
    const followup = suggestAttendanceReturn(new Date(human),calendar);
    if (followup<=now) return { group:'followup',reason:'Definir próximo passo do atendimento',since:followup };
+  }
+  // Closing a conversation does not close its business. Keep the seller's next step explicit.
+  if(!activeMessages.length){
+   const reviewAt=suggestAttendanceReturn(new Date(row.last_interaction_at ?? row.created_at),calendar);
+   if(Date.parse(reviewAt)<=Date.parse(now))return {group:'followup',reason:'Definir próximo passo do negócio',since:reviewAt};
   }
  }
  return none;
