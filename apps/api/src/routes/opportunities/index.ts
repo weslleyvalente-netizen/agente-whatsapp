@@ -1,4 +1,5 @@
 import { z } from "zod";
+import salesAttendanceRoutes from './sales-attendance.js';
 import type { FastifyInstance } from "fastify";
 import {
   isValidFreezeDate, toISODateInTimeZone, parseFunnelConversationParam, pickFunnelOpportunity,
@@ -40,6 +41,7 @@ const VOID_LOCKED = "Negócio anulado: o gestor precisa desfazer a anulação an
 
 export default async function opportunityRoutes(app: FastifyInstance) {
   app.addHook("preHandler", authMiddleware);
+  await salesAttendanceRoutes(app);
 
   app.get<{ Params: { organizationId: string }; Querystring: { operation?: string; status?: string } }>(
     "/organizations/:organizationId/opportunities",

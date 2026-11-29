@@ -99,7 +99,7 @@ export async function runCustomerNudge(deps: NudgeDeps, now = new Date()): Promi
     summary.organizations++;
     const settings = org.settings as {
       business_calendar?: unknown; push_notifications_enabled?: unknown; task_consolidation_by_opportunity_enabled?: unknown;
-      customer_nudge_consolidated_enabled?: unknown; customer_nudge_baseline_at?: unknown; customer_nudge_max_new_per_run?: unknown;
+      customer_nudge_consolidated_enabled?: unknown; customer_nudge_baseline_at?: unknown; customer_nudge_max_new_per_run?: unknown; sales_attendance_pilot_enabled?: unknown;
     };
     const calendar = resolveBusinessCalendar(settings.business_calendar);
     try { summary.resolved += await resolveNudgeTasks(deps, org.id); }
@@ -118,7 +118,7 @@ export async function runCustomerNudge(deps: NudgeDeps, now = new Date()): Promi
       ? Math.min(settings.customer_nudge_max_new_per_run as number, 100) : CUSTOMER_NUDGE_MAX_NEW_PER_RUN;
     // Só cria/avisa dentro do expediente, para a tarefa aparecer de manhã.
     if (!isBusinessOpen(now, calendar)) { skip("outside_business_hours"); continue; }
-    try { await createNudgeTasks(deps, org.id, calendar, settings.push_notifications_enabled === true, now, summary, skip, { baselineAt, cap }); }
+    try { await createNudgeTasks(deps, org.id, calendar, settings.push_notifications_enabled === true, now, summary, skip, { baselineAt, cap, attendancePilot: settings.sales_attendance_pilot_enabled === true }); }
     catch (err) { summary.errors++; deps.log.error(`customer-nudge: org ${org.id} failed (${errText(err)})`); }
   }
   deps.log.info(`customer-nudge: orgs=${summary.organizations} opps=${summary.opportunities} evaluated=${summary.evaluated} created=${summary.created} grouped=${summary.grouped} resolved=${summary.resolved} pushed=${summary.pushed} errors=${summary.errors} skipped=${JSON.stringify(summary.skipped)}`);
@@ -151,7 +151,7 @@ async function resolveNudgeTasks(deps: NudgeDeps, organizationId: string): Promi
 
 async function createNudgeTasks(
   deps: NudgeDeps, organizationId: string, calendar: BusinessCalendar, pushEnabled: boolean, now: Date, summary: NudgeSummary, skip: (r: string) => void,
-  opts: { baselineAt: Date | null; cap: number } = { baselineAt: null, cap: CUSTOMER_NUDGE_MAX_NEW_PER_RUN },
+  opts: { baselineAt: Date | null; cap: number; attendancePilot?: boolean } = { baselineAt: null, cap: CUSTOMER_NUDGE_MAX_NEW_PER_RUN },
 ) {
   const opps = await deps.listOpenOpportunities(organizationId);
   summary.opportunities += opps.length;
@@ -178,6 +178,7 @@ async function createNudgeTasks(
       // Só o vendedor falando por último conta (mensagem da IA, "agent", não é vendedor).
       if (!last || last.role !== "human_agent") { skip("not_seller_last"); continue; }
       const opp = pickOpportunity(byContact.get(conv.contactId) ?? []);
+      if (opts.attendancePilot && !!opp.operation) { skip('sales_attendance_pilot'); continue; }
       let ownerId = opp.ownerId ?? conv.assignedTo;
       // Dono que saiu da organização conta como sem dono.
       if (ownerId) {

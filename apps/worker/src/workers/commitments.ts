@@ -125,7 +125,7 @@ export async function runCommitments(deps: CommitmentsDeps, now = new Date(), st
       state.lastScan.set(org.id, now.getTime());
     }
     catch (err) { summary.errors++; deps.log.error(`commitments: org ${org.id} scan failed (${errText(err)})`); }
-    try { await trackProposals(deps, org.id, calendar, now, summary); }
+    try { await trackProposals(deps, org.id, calendar, now, summary, settings.sales_attendance_pilot_enabled === true); }
     catch (err) { summary.errors++; deps.log.error(`commitments: org ${org.id} proposals failed (${errText(err)})`); }
     try { await resolveCommitments(deps, org.id, calendar, now, summary); }
     catch (err) { summary.errors++; deps.log.error(`commitments: org ${org.id} promises failed (${errText(err)})`); }
@@ -244,7 +244,7 @@ export function splitPresentation(sentAtIso: string, after: ConvMessage[]): { pr
   return { presentationEnd: end, followup: null };
 }
 
-async function trackProposals(deps: CommitmentsDeps, organizationId: string, calendar: BusinessCalendar, now: Date, summary: CommitmentsSummary) {
+async function trackProposals(deps: CommitmentsDeps, organizationId: string, calendar: BusinessCalendar, now: Date, summary: CommitmentsSummary, attendancePilot = false) {
   const rows = await deps.listTrackedProposals(organizationId, new Date(now.getTime() - 30 * 24 * 60 * 60_000).toISOString());
   if (!rows.length) return;
   const statuses = await deps.opportunityStatuses(organizationId, [...new Set(rows.map((r) => r.opportunityId).filter((x): x is string => !!x))]);
@@ -270,7 +270,7 @@ async function trackProposals(deps: CommitmentsDeps, organizationId: string, cal
       const closed = !!(patch.outcome ?? r.outcome);
       if (!r.reminderTaskId && !firstSeller && !firstCustomer && !closed && r.ownerUserId && open) {
         const due = addBusinessMinutes(new Date(presentationEnd), PROPOSAL_FOLLOWUP_MINUTES, calendar);
-        if (now.getTime() >= due.getTime()) {
+        if (!(attendancePilot && r.opportunityId && status==='open') && now.getTime() >= due.getTime()) {
           const task = await deps.createTask({
             organizationId, contactId: r.contactId, conversationId: r.conversationId, opportunityId: r.opportunityId, ownerId: r.ownerUserId, type: "proposal_followup",
             description: "Proposta enviada há 30 min — avaliar próximo contato. É só um lembrete interno: nada foi enviado ao cliente.",

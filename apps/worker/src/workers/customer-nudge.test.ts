@@ -8,7 +8,7 @@ const SENT = "2026-10-29T17:55:00Z";
 const NOW = new Date("2026-10-30T18:00:00Z");
 
 interface Conv { id?: string; contact?: string; lastRole?: string; lastAt?: string; assigned?: string | null; customerMsg?: { content: string; at: string; mediaType?: string | null } | null; tasks?: Array<{ id: string; status: string; createdAt: string; completedAt?: string | null }> }
-interface Opp { id?: string; contact?: string; owner?: string | null; waitingOn?: string | null; waitingOnUntil?: string | null }
+interface Opp { operation?: string; id?: string; contact?: string; owner?: string | null; waitingOn?: string | null; waitingOnUntil?: string | null }
 
 function world(o: { settings?: Record<string, unknown>; convs?: Conv[]; opps?: Opp[]; frozen?: string[]; openTasks?: any[]; openOppIds?: string[]; sellerAfter?: string[]; customerAfter?: string[]; pushUsers?: string[]; pushSent?: number; pushThrows?: boolean; createWasUpdated?: boolean; pendencyAdded?: boolean; nonMembers?: string[]; openNudges?: any[] } = {}) {
   const convs = (o.convs ?? [{}]).map((c, i) => ({ id: c.id ?? `c${i}`, contact: c.contact ?? `ct${i}`, ...c }));
@@ -17,7 +17,7 @@ function world(o: { settings?: Record<string, unknown>; convs?: Conv[]; opps?: O
   const settings = { customer_nudge_enabled: true, push_notifications_enabled: true, ...(o.settings ?? {}) };
   const deps: NudgeDeps = {
     listOrganizations: async () => [{ id: "org1", settings }],
-    listOpenOpportunities: async () => opps.map((p) => ({ id: p.id, contactId: p.contact!, ownerId: p.owner ?? null, waitingOn: p.waitingOn ?? null, waitingOnUntil: p.waitingOnUntil ?? null, lastInteractionAt: null })),
+    listOpenOpportunities: async () => opps.map((p) => ({ id: p.id, operation: p.operation, contactId: p.contact!, ownerId: p.owner ?? null, waitingOn: p.waitingOn ?? null, waitingOnUntil: p.waitingOnUntil ?? null, lastInteractionAt: null })),
     listConversations: async () => convs.map((c) => ({ id: c.id, contactId: c.contact, assignedTo: c.assigned ?? null, lastMessageAt: c.lastAt ?? SENT })),
     lastMessage: async (_o, id) => { const c = convs.find((x) => x.id === id)!; return { role: c.lastRole ?? "human_agent", createdAt: c.lastAt ?? SENT }; },
     lastCustomerMessage: async (_o, id) => { const m = convs.find((x) => x.id === id)!.customerMsg; return m === undefined ? { id: `cm-${id}`, role: "contact", mediaType: null, createdAt: "2026-10-29T17:00:00Z" } : m ? { id: `cm-${id}`, role: "contact", mediaType: m.mediaType ?? null, createdAt: m.at } : null; },
@@ -349,4 +349,13 @@ describe("runCustomerNudge: observabilidade", () => {
     expect(line).toContain("opps=3"); expect(line).toContain("evaluated=3"); expect(line).toContain("created=1"); expect(line).toContain("grouped=0");
     expect(line).toContain('"waiting_on_us":1');
   });
+});
+
+it('piloto de cartas evita novo cutucar duplicado e preserva veículos/flag desligada', async () => {
+  const carta=world({settings:{sales_attendance_pilot_enabled:true},opps:[{contact:'ct0',operation:'contemplated_letter'}]});
+  await runCustomerNudge(carta.deps,NOW); expect(carta.created).toHaveLength(0);
+  const vehicle=world({settings:{sales_attendance_pilot_enabled:true},opps:[{contact:'ct0',operation:'vehicle_sale'}]});
+  await runCustomerNudge(vehicle.deps,NOW); expect(vehicle.created).toHaveLength(0);
+  const legacy=world({opps:[{contact:'ct0',operation:'contemplated_letter'}]});
+  await runCustomerNudge(legacy.deps,NOW); expect(legacy.created).toHaveLength(1);
 });

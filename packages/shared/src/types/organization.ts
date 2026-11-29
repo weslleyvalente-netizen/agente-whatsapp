@@ -25,6 +25,8 @@ export interface OrganizationSettings {
   seller_attachments_enabled?: boolean;
   sales_workspace_enabled?: boolean;
   sales_action_queue_enabled?: boolean;
+  /** Piloto de atendimento de carta contemplada; desligado por padrão. */
+  sales_attendance_pilot_enabled?: boolean;
   sales_qualified_handoff_task_enabled?: boolean;
   sales_auto_pipeline_enabled?: boolean;
   sales_opportunity_freeze_enabled?: boolean;

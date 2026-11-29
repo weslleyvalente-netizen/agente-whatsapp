@@ -71,5 +71,6 @@ export * from "./silent-connection.js";
 export * from "./provider-health.js";
 export * from "./stale-message-guard.js";
 export * from "./stale-message-guard-core.js";
+export * from "./sales-attendance.js";
 export * from "./commitments.js";
 export * from "./proposal-metrics.js";

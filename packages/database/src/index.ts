@@ -10,3 +10,4 @@ export type { SandboxResult, SandboxScenario, SandboxBank } from './financing/cr
 export {CredProManualClient,CredProManualError,normalizeCredProManualResult,type CredProMode,type CredProManualResult} from './financing/credpro-manual.js';
 
 export {encryptCpf,hashCpf} from './crypto/cpf.js';
+export * from './queries/sales-attendance.js';

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, useRef, useCallback } from "react";
+import { useEffect, useState, useRef, useCallback, type ReactNode } from "react";
 import { createClient } from "@/lib/supabase/client";
 import { useRealtime } from "@/lib/realtime";
 import { apiFetch } from "@/lib/api";
@@ -24,6 +24,7 @@ import { chatDayKey, chatDayLabel } from "@aula-agente/shared";
 import type { Message } from "@aula-agente/shared";
 
 interface ChatPanelProps {
+  composerActions?: ReactNode;
   conversationId: string;
   compact?: boolean;
   onClose?: () => void;
@@ -32,7 +33,7 @@ interface ChatPanelProps {
   draft?: { id: number; text: string } | null;
 }
 
-export function ChatPanel({ conversationId, onClose, onConversationChanged, compact = false, draft = null }: ChatPanelProps) {
+export function ChatPanel({ conversationId, onClose, onConversationChanged, compact = false, draft = null, composerActions }: ChatPanelProps) {
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -367,6 +368,7 @@ export function ChatPanel({ conversationId, onClose, onConversationChanged, comp
 
         {/* Notice + Input */}
         <div className={waLayout ? cn("shrink-0 border-t", WA_THEME.header, WA_THEME.divider) : "shrink-0 border-t"}>
+          {composerActions}
           {conversation && !conversation.is_human_takeover && !conversation.wa_contacts?.ai_disabled && (
             <div className="border-b bg-destructive/10 px-3 py-2 md:px-4 text-xs text-destructive">
               O agente está atendendo. Enviar uma mensagem atribui a conversa a você e pausa o agente e as automações.

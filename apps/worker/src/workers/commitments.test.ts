@@ -60,6 +60,20 @@ function world(o: WorldOpts = {}) {
 }
 
 describe("proposta enviada → lembrete interno de 30 min", () => {
+  it('nova fila assume retomada de proposta sem duplicar tarefa; promessa explícita continua protegida',async()=>{
+    const w=world({settings:{sales_attendance_pilot_enabled:true},seller:[{content:PROPOSTA,createdAt:brt('2026-11-23T10:00:00')}]});
+    await runCommitments(w.deps,new Date(brt('2026-11-23T10:31:00')));
+    expect(w.tasks.filter(t=>t.type==='proposal_followup')).toHaveLength(0);
+    const promise=world({settings:{sales_attendance_pilot_enabled:true},seller:[{content:'Vou verificar e te retorno',createdAt:brt('2026-11-23T10:00:00')}]});
+    await runCommitments(promise.deps,new Date(brt('2026-11-23T10:31:00')));
+    expect(promise.tasks.filter(t=>t.type==='return_customer')).toHaveLength(1);
+  });
+  it('proposta sem negócio mantém o lembrete de contato com a nova fila ligada',async()=>{
+    const w=world({settings:{sales_attendance_pilot_enabled:true},seller:[{content:PROPOSTA,assignedTo:'seller1',createdAt:brt('2026-11-23T10:00:00')}]});
+    w.deps.openOpportunity=async()=>null;
+    await runCommitments(w.deps,new Date(brt('2026-11-23T10:31:00')));
+    expect(w.tasks.filter(t=>t.type==='proposal_followup')).toHaveLength(1);
+  });
   it("proposta com valor + termo: registra e, 30 min úteis depois sem resposta, cria a tarefa interna (nada é enviado ao cliente)", async () => {
     const w = world({ seller: [{ content: PROPOSTA }] });
     await runCommitments(w.deps, new Date(brt("2026-11-23T10:31:00")));

@@ -22,6 +22,7 @@ const chunk = <T>(list: T[], size = BATCH): T[][] => {
 };
 
 export interface NudgeOpportunity {
+  operation?: string;
   id: string; contactId: string; ownerId: string | null; waitingOn: string | null; waitingOnUntil: string | null; lastInteractionAt: string | null;
 }
 
@@ -29,13 +30,13 @@ export interface NudgeOpportunity {
 export async function listOpenOpportunitiesForNudge(db: SupabaseClient, organizationId: string): Promise<NudgeOpportunity[]> {
   const rows = await fetchAllPages<any>(async (from, to) => {
     const { data, error } = await db.from("opportunities")
-      .select("id, contact_id, owner_id, waiting_on, waiting_on_until, last_interaction_at")
+      .select("id, contact_id, owner_id, waiting_on, waiting_on_until, last_interaction_at, operation")
       .eq("organization_id", organizationId).eq("status", "open").order("id").range(from, to);
     if (error) throw error;
     return (data ?? []) as any[];
   });
   return rows.map((r) => ({
-    id: r.id, contactId: r.contact_id, ownerId: r.owner_id ?? null, waitingOn: r.waiting_on ?? null,
+    id: r.id, operation: r.operation, contactId: r.contact_id, ownerId: r.owner_id ?? null, waitingOn: r.waiting_on ?? null,
     waitingOnUntil: r.waiting_on_until ?? null, lastInteractionAt: r.last_interaction_at ?? null,
   }));
 }

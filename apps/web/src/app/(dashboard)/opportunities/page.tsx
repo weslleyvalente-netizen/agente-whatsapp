@@ -20,6 +20,9 @@ import { TaskDetailPanel } from "@/components/tasks/task-detail-panel";
 import { ExceptionsPanel } from "@/components/lead-distribution/exceptions-panel";
 import { OpportunityForm } from "@/components/opportunities/opportunity-form";
 
+import { AttendanceSalesBoardView, type AttendanceBoardRow } from '@/components/opportunities/sales-attendance-board';
+
+type AttendanceViewRow = OpportunityWithContact & AttendanceBoardRow;
 export default function OpportunitiesPage() {
   const { currentOrg } = useOrganization();
   const router = useRouter();
@@ -32,9 +35,16 @@ export default function OpportunitiesPage() {
   const searching = query.trim().length > 0;
   const [searchSelected, setSearchSelected] = useState<OpportunityWithContact | null>(null);
   const [queueView,setQueueView]=useState(true);
+  const [attendanceRows,setAttendanceRows]=useState<AttendanceViewRow[]>([]);
+  const [attendanceError,setAttendanceError]=useState<string|null>(null);
+  const attendanceEnabled=currentOrg?.settings.sales_attendance_pilot_enabled===true;
+  const attendanceScope=useRef(currentOrg?.id);
+  attendanceScope.current=currentOrg?.id;
+  useEffect(()=>{setAttendanceRows([]);setAttendanceError(null);setSearchSelected(null)},[currentOrg?.id]);
   const [freezeFilter,setFreezeFilter]=useState("active");
   const [contactFilter,setContactFilter]=useState("all");
   const [status, setStatus] = useState("open");
+  const attendancePilotActive=attendanceEnabled && queueView && status==='open' && !searching;
   const [operation, setOperation] = useState<Operation>("vehicle_sale");
   const [opportunities, setOpportunities] = useState<OpportunityWithContact[]>([]);
   const [loading, setLoading] = useState(true);
@@ -54,6 +64,7 @@ export default function OpportunitiesPage() {
       const jobs: Promise<unknown>[] = [apiFetch(`/organizations/${currentOrg.id}/opportunities${searching ? "" : `?status=${status}`}`).then((next: OpportunityWithContact[]) => setOpportunities(prev => reuseUnchanged(prev, next)))];
       if (currentOrg.settings.sales_action_queue_enabled === true) jobs.push(apiFetch(`/organizations/${currentOrg.id}/opportunities/pending-tasks`).then(setOrphanTasks)); else setOrphanTasks([]);
       if (currentOrg.settings.sales_auto_pipeline_enabled === true) jobs.push(apiFetch(`/organizations/${currentOrg.id}/opportunities/unidentified`).then(setUnidentified)); else setUnidentified([]);
+      if(currentOrg.settings.sales_attendance_pilot_enabled===true) jobs.push(apiFetch(`/organizations/${currentOrg.id}/sales-attendance`).then(result=>{if(attendanceScope.current===currentOrg.id){setAttendanceRows(result.rows??[]);setAttendanceError(null)}}).catch(err=>{if(attendanceScope.current===currentOrg.id)setAttendanceError((err as Error).message)})); else {setAttendanceRows([]);setAttendanceError(null)}
       await Promise.all(jobs);
     } catch (err) {
       if (showLoading) setError((err as Error).message);
@@ -73,12 +84,12 @@ export default function OpportunitiesPage() {
 
   const opportunitiesForTab = useMemo(
     () => opportunities.filter((o) => (currentOrg?.settings.sales_action_queue_enabled === true && queueView || o.operation === operation) && (contactFilter==="all" || !o.contact_state?.contactedSinceAssigned) && (freezeFilter==="all" || (freezeFilter==="frozen" ? !!o.frozen_until && o.frozen_until>new Date().toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"}) : !o.frozen_until || o.frozen_until<=new Date().toLocaleDateString("en-CA",{timeZone:"America/Sao_Paulo"})))),
-    [opportunities, operation, freezeFilter, contactFilter, currentOrg, queueView]
+    [opportunities, operation, freezeFilter, contactFilter, currentOrg, queueView,attendanceEnabled,status]
   );
 
   const orphanTasksForSearch=useMemo(()=>orphanTasks.filter(t=>matchesOpportunitySearch({wa_contacts:t.wa_contacts,commercial_notes:t.description,next_action:t.title},query)),[orphanTasks,query]);
   const orphanActionable=orphanTasksForSearch.filter(t=>t.queue_group!=="no_response").length;
-  const queueActive=currentOrg?.settings.sales_action_queue_enabled===true && queueView && status==="open" && !searching;
+  const queueActive=!attendancePilotActive && currentOrg?.settings.sales_action_queue_enabled===true && queueView && status==="open" && !searching;
   // Contador "Para agir agora": mesma lista e mesma classificação do Kanban, sem consulta nova.
   const actNowCounts=useMemo(()=>queueActive?countSalesQueueGroups(opportunitiesForTab.map(o=>({...o,tasks:o.sales_state?.tasks})),new Date().toISOString()):null,[queueActive,opportunitiesForTab]);
   const actNowTotal=actNowCounts?SALES_QUEUE_ACT_NOW_GROUPS.reduce((n,g)=>n+actNowCounts[g],0)+orphanActionable:0;
@@ -126,11 +137,11 @@ export default function OpportunitiesPage() {
   useEffect(() => () => refreshQuietly.cancel(), [refreshQuietly]);
 
   useEffect(() => {
-    if (!currentOrg?.settings.sales_workspace_enabled && !currentOrg?.settings.sales_action_queue_enabled) return;
+    if (!currentOrg?.settings.sales_workspace_enabled && !currentOrg?.settings.sales_action_queue_enabled && !attendanceEnabled) return;
     const timer = setInterval(refreshQuietly, 30000);
     return () => clearInterval(timer);
-  }, [currentOrg, refreshQuietly]);
-  useRealtime({ table: "conversations", filter: currentOrg ? `organization_id=eq.${currentOrg.id}` : undefined, onUpdate: refreshQuietly, enabled: currentOrg?.settings.sales_workspace_enabled === true || currentOrg?.settings.sales_action_queue_enabled === true });
+  }, [currentOrg, refreshQuietly, attendanceEnabled]);
+  useRealtime({ table: "conversations", filter: currentOrg ? `organization_id=eq.${currentOrg.id}` : undefined, onUpdate: refreshQuietly, enabled: currentOrg?.settings.sales_workspace_enabled === true || currentOrg?.settings.sales_action_queue_enabled === true || attendanceEnabled });
 
   return (
     <div className="space-y-5">
@@ -145,8 +156,8 @@ export default function OpportunitiesPage() {
       <section aria-label="Busca e filtros do funil" className="space-y-3 rounded-2xl border bg-card p-3 md:p-4">
       <div className="flex flex-wrap items-center gap-2"><Input className="min-w-48 flex-1 rounded-full max-md:h-11" aria-label="Buscar no funil" placeholder="Buscar nome, telefone, modelo, observações..." value={query} onChange={e => setQuery(e.target.value)} />{searching && <Button variant="outline" className="max-md:h-11" onClick={() => setQuery("")}>Limpar busca</Button>}</div>
       {searching && <p className="text-sm text-muted-foreground">Busca em todos os funis e situações, incluindo ganhos e perdidos.</p>}
-      {currentOrg?.settings.sales_action_queue_enabled===true && !searching && status==="open" && <div className="flex flex-wrap gap-2"><Button className="max-md:h-11 max-md:w-full" variant={queueView?"default":"outline"} onClick={()=>setQueueView(true)}>Fila de atendimento · todos os funis</Button><Button className="max-md:h-11 max-md:w-full" variant={!queueView?"default":"outline"} onClick={()=>setQueueView(false)}>Etapas comerciais</Button></div>}
-      {!searching && <><label className="flex items-center gap-2 text-sm max-md:w-full">Fila<select value={freezeFilter} onChange={e=>setFreezeFilter(e.target.value)} className="rounded border bg-background p-2 max-md:h-11 max-md:flex-1"><option value="active">Para agir</option><option value="frozen">Congelados</option><option value="all">Todos</option></select></label><label className="flex items-center gap-2 text-sm max-md:w-full">Contato<select aria-label="Filtro de contato" value={contactFilter} onChange={e=>setContactFilter(e.target.value)} className="rounded border bg-background p-2 max-md:h-11 max-md:flex-1"><option value="all">Todos</option><option value="none">Sem contato</option></select></label><div className="flex w-fit flex-wrap gap-1 rounded-full bg-muted p-1 max-md:w-full" aria-label="Situação do negócio">{[{value:"open",label:"Em andamento"},{value:"won",label:"Ganhos"},{value:"lost",label:"Perdidos"}].map(item => <Button key={item.value} className="rounded-full max-md:h-11 max-md:flex-1" variant={status===item.value ? "outline" : "ghost"} aria-pressed={status===item.value} onClick={()=>setStatus(item.value)}>{item.label}</Button>)}</div>
+      {(currentOrg?.settings.sales_action_queue_enabled===true || attendanceEnabled) && !searching && status==="open" && <div className="flex flex-wrap gap-2"><Button className="max-md:h-11 max-md:w-full" variant={queueView?"default":"outline"} onClick={()=>setQueueView(true)}>Fila de atendimento · todos os funis</Button><Button className="max-md:h-11 max-md:w-full" variant={!queueView?"default":"outline"} onClick={()=>setQueueView(false)}>Etapas comerciais</Button></div>}
+      {!searching && !attendancePilotActive && <><label className="flex items-center gap-2 text-sm max-md:w-full">Fila<select value={freezeFilter} onChange={e=>setFreezeFilter(e.target.value)} className="rounded border bg-background p-2 max-md:h-11 max-md:flex-1"><option value="active">Para agir</option><option value="frozen">Congelados</option><option value="all">Todos</option></select></label><label className="flex items-center gap-2 text-sm max-md:w-full">Contato<select aria-label="Filtro de contato" value={contactFilter} onChange={e=>setContactFilter(e.target.value)} className="rounded border bg-background p-2 max-md:h-11 max-md:flex-1"><option value="all">Todos</option><option value="none">Sem contato</option></select></label><div className="flex w-fit flex-wrap gap-1 rounded-full bg-muted p-1 max-md:w-full" aria-label="Situação do negócio">{[{value:"open",label:"Em andamento"},{value:"won",label:"Ganhos"},{value:"lost",label:"Perdidos"}].map(item => <Button key={item.value} className="rounded-full max-md:h-11 max-md:flex-1" variant={status===item.value ? "outline" : "ghost"} aria-pressed={status===item.value} onClick={()=>setStatus(item.value)}>{item.label}</Button>)}</div>
       {!(currentOrg?.settings.sales_action_queue_enabled===true && queueView && status==="open") && <Tabs value={operation} onValueChange={(v) => setOperation(v as Operation)}>
         <TabsList className="h-auto flex-wrap">
           {OPERATIONS.map((op) => (
@@ -169,15 +180,16 @@ export default function OpportunitiesPage() {
         </div>
       )}
       {!loading && !error && searching && <section className="space-y-3" aria-label="Resultados da busca"><p className="text-sm text-muted-foreground">{searchResults.length} negócio(s) encontrado(s)</p>{searchResults.map(o => <button key={o.id} type="button" className="block w-full rounded-lg border p-4 text-left hover:bg-muted/50" onClick={() => setSearchSelected(o)}><strong>{o.wa_contacts?.name || "Sem nome"}</strong><p className="text-sm text-muted-foreground">{o.wa_contacts?.phone} · {OPERATION_LABELS[o.operation]} · {statusLabel(o.status)} · {FUNNEL_STAGE_LABELS[o.stage] ?? o.stage}</p><p className="mt-1 text-sm">{o.product_model ?? o.product ?? o.next_action ?? "Abrir detalhes"}</p></button>)}{!searchResults.length && <p>Nenhum negócio encontrado. Confira também se o contato já possui uma oportunidade registrada.</p>}</section>}
-      {searchSelected && <OpportunityDetailDialog opportunity={opportunities.find(o => o.id === searchSelected.id) ?? searchSelected} onClose={() => { setSearchSelected(null); clearConversaParam(); }} onChanged={fetchOpportunities}/>}
-      {!loading && !error && !searching && (
-        <OpportunityKanban queueMode={currentOrg?.settings.sales_action_queue_enabled===true && queueView && status==="open"} workspaceEnabled={(currentOrg?.settings.sales_workspace_enabled === true || currentOrg?.settings.sales_action_queue_enabled === true) && status === "open"} operation={operation} opportunities={opportunitiesForTab} onChanged={fetchOpportunities} />
+      {searchSelected && <OpportunityDetailDialog opportunity={attendanceRows.find(o=>o.id===searchSelected.id) ?? opportunities.find(o => o.id === searchSelected.id) ?? searchSelected} onClose={() => { setSearchSelected(null); clearConversaParam(); }} onChanged={fetchOpportunities}/>}
+      {!loading && !error && !searching && attendancePilotActive && <>{attendanceError && <p role="alert" className="text-sm text-destructive">Não foi possível atualizar a fila de atendimento: {attendanceError} <Button size="sm" variant="outline" onClick={()=>fetchOpportunities()}>Tentar novamente</Button></p>}<AttendanceSalesBoardView rows={attendanceRows} now={new Date().toISOString()} onOpen={row=>setSearchSelected(row)}/></>}
+      {!loading && !error && !searching && !attendancePilotActive && (
+        <OpportunityKanban queueMode={currentOrg?.settings.sales_action_queue_enabled===true && queueView && status==="open"} workspaceEnabled={(currentOrg?.settings.sales_workspace_enabled === true || currentOrg?.settings.sales_action_queue_enabled === true || attendanceEnabled) && status === "open"} operation={operation} opportunities={opportunitiesForTab} onChanged={fetchOpportunities} />
       )}
-      <section aria-label="Outros atendimentos" className="space-y-3">
+      {!attendancePilotActive && <section aria-label="Outros atendimentos" className="space-y-3">
       {currentOrg?.settings.sales_action_queue_enabled===true && <details id="pendencias-sem-negocio" open={orphanOpen} onToggle={e=>setOrphanOpen(e.currentTarget.open)} className="scroll-mt-4 rounded-xl border bg-muted/20 p-4"><summary className="cursor-pointer font-medium">Pendências antigas sem negócio aberto ({orphanActionable})</summary><p className="mt-2 text-sm text-muted-foreground">Tarefas preservadas. Revise aqui para vincular ao negócio correto; nenhuma foi excluída ou marcada como perdida.</p><div className="mt-3 flex flex-wrap gap-2">{orphanTasksForSearch.filter(t=>t.queue_group!=="no_response").map(t=><Button key={t.id} variant="outline" onClick={()=>setOrphanSelected(t)}>{t.wa_contacts?.name||t.wa_contacts?.phone} · {t.due_date}{t.type==="customer_unresponsive"?" · Sem resposta":""}</Button>)}</div></details>}
       {currentOrg?.settings.sales_action_queue_enabled===true && <details className="rounded-xl border bg-muted/20 p-4"><summary className="cursor-pointer text-muted-foreground">Sem resposta · tarefas antigas ({orphanTasksForSearch.filter(t=>t.queue_group==="no_response").length})</summary><p className="mt-2 text-sm text-muted-foreground">Fora da fila principal. Mantidas para revisão, sem envio ou encerramento automático.</p><div className="mt-3 flex flex-wrap gap-2">{orphanTasksForSearch.filter(t=>t.queue_group==="no_response").map(t=><Button key={t.id} variant="outline" onClick={()=>setOrphanSelected(t)}>{t.wa_contacts?.name||t.wa_contacts?.phone} · {t.due_date}</Button>)}</div></details>}
       {currentOrg?.settings.sales_auto_pipeline_enabled===true && <details className="rounded-xl border bg-muted/20 p-4"><summary className="cursor-pointer font-medium">A identificar ({unidentified.length})</summary><p className="text-sm text-muted-foreground">Contatos em atendimento sem negócio. A operação precisa ser identificada antes de criar o card.</p><div className="mt-3 flex flex-wrap gap-2">{unidentified.filter(row=>!searching || `${row.wa_contacts?.name??""} ${row.wa_contacts?.phone??""}`.toLowerCase().includes(query.toLowerCase())).map(row=><Button variant="outline" key={row.id} onClick={()=>setUnidentifiedSelected(row.id)}>{row.wa_contacts?.name||row.wa_contacts?.phone||"Contato"}</Button>)}</div></details>}
-      </section>
+      </section>}
     </div>
   );
 }

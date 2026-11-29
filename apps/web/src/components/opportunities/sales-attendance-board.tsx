@@ -1,0 +1,41 @@
+"use client";
+import { useMemo } from 'react';
+import { OPERATION_LABELS, type Operation, buildAttendanceWork, classifyAttendanceWork, formatWaiting, FUNNEL_STAGE_LABELS, ATTENDANCE_WORK_LABELS, type AttendanceWorkRow } from '@aula-agente/shared';
+import { Button } from '@/components/ui/button';
+export type AttendanceBoardRow = AttendanceWorkRow & { wa_contacts?: { name:string|null;phone:string }|null };
+export function AttendanceSalesBoardView<T extends AttendanceBoardRow>({ rows, now, onOpen }: { rows:T[];now:string;onOpen:(row:T)=>void }) {
+ const work=useMemo(()=>buildAttendanceWork(rows,now),[rows,now]);
+ const actionable=new Set(work.map(c=>c.row.contact_id));
+ const later=rows.filter(r=>!actionable.has(r.contact_id));
+ const unowned=rows.filter(r=>!r.owner_id);
+ function card(row:T,reason:string,since?:string) {
+  return <div key={row.id} className="rounded-xl border bg-background p-4 shadow-sm">
+   <p className="font-semibold">{row.wa_contacts?.name||row.wa_contacts?.phone||'Cliente sem nome'}</p>
+   <p className="mt-1 text-xs text-muted-foreground">{OPERATION_LABELS[row.operation as Operation]} · {FUNNEL_STAGE_LABELS[row.stage]??row.stage}</p>
+   <p className="mt-3 text-sm">{reason}</p>
+   {since&&<p className="mt-1 text-xs text-muted-foreground">Pendente há {formatWaiting(Math.max(0,(Date.parse(now)-Date.parse(since))/60000))}</p>}
+   <Button className="mt-4 min-h-10 w-full" onClick={()=>onOpen(row)}>Abrir atendimento</Button>
+  </div>;
+ }
+ return <section aria-label="Fila de atendimento" className="space-y-4">
+  <div><h2 className="text-lg font-semibold">Atender agora · todos os funis</h2><p className="text-sm text-muted-foreground">Os cartões se organizam pelas ações pendentes. As etapas comerciais continuam no negócio.</p></div>
+  <div className="grid items-start gap-4 md:grid-cols-3">
+   {(Object.keys(ATTENDANCE_WORK_LABELS) as Array<keyof typeof ATTENDANCE_WORK_LABELS>).map(group=>{
+    const items=work.filter(i=>i.group===group);
+    const recent=items.filter(i=>Date.parse(now)-Date.parse(i.since)<=7*86400000);
+    const older=items.filter(i=>Date.parse(now)-Date.parse(i.since)>7*86400000);
+    const renderItem=(i:typeof items[number])=><div key={i.row.contact_id}>{card(i.row,i.reason,i.since)}{i.related.length>1&&<details className="px-2 py-2 text-xs"><summary className="cursor-pointer">{i.related.length} negócios deste cliente</summary>{i.related.map(r=><button key={r.id} type="button" className="block py-2 text-left underline" onClick={()=>onOpen(r)}>{FUNNEL_STAGE_LABELS[r.stage]??r.stage} · {classifyAttendanceWork(r,now).reason}</button>)}</details>}</div>;
+    return <section key={group} aria-label={ATTENDANCE_WORK_LABELS[group]} className="min-w-0 rounded-2xl bg-muted/40 p-3">
+     <h3 className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold">{ATTENDANCE_WORK_LABELS[group]}<span className="rounded-full bg-background px-2 py-1 text-xs">{items.length}</span></h3>
+     <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
+      {recent.map(renderItem)}
+      {older.length>0&&<details open={recent.length===0} className="rounded-lg border border-amber-200 p-2"><summary className="cursor-pointer text-xs font-medium">Pendências anteriores · mais de 7 dias ({older.length})</summary><div className="mt-3 space-y-3">{older.map(renderItem)}</div></details>}
+      {!items.length&&<p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">Nenhum atendimento pendente aqui.</p>}
+     </div>
+    </section>;
+   })}
+  </div>
+  {unowned.length>0&&<p role="status" className="rounded-lg border border-amber-300 p-3 text-sm">{unowned.length} negócio(s) sem responsável. Atribua no negócio para entrar na fila do vendedor.</p>}
+  <details className="rounded-xl border p-3"><summary className="cursor-pointer text-sm font-medium">Carteira e retornos futuros ({later.length})</summary><p className="my-2 text-xs text-muted-foreground">Retornos aparecem na fila quando vencem. Uma nova pergunta volta a pedir resposta.</p><div className="grid gap-3 md:grid-cols-3">{later.map(r=>card(r,r.return_at?`Retorno: ${new Date(r.return_at).toLocaleString('pt-BR',{timeZone:'America/Sao_Paulo'})}`:r.next_action||'Revisar próximo passo'))}</div></details>
+ </section>;
+}
