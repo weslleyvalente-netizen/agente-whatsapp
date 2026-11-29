@@ -2,7 +2,8 @@
 import { useMemo } from 'react';
 import { OPERATION_LABELS, type Operation, buildAttendanceWork, classifyAttendanceWork, formatWaiting, FUNNEL_STAGE_LABELS, ATTENDANCE_WORK_LABELS, type AttendanceWorkRow } from '@aula-agente/shared';
 import { Button } from '@/components/ui/button';
-export type AttendanceBoardRow = AttendanceWorkRow & { wa_contacts?: { name:string|null;phone:string }|null };
+import { User } from 'lucide-react';
+export type AttendanceBoardRow = AttendanceWorkRow & { owner_name?:string|null;wa_contacts?: { name:string|null;phone:string }|null };
 export function AttendanceSalesBoardView<T extends AttendanceBoardRow>({ rows, now, onOpen }: { rows:T[];now:string;onOpen:(row:T)=>void }) {
  const work=useMemo(()=>buildAttendanceWork(rows,now),[rows,now]);
  const actionable=new Set(work.map(c=>c.row.contact_id));
@@ -10,6 +11,7 @@ export function AttendanceSalesBoardView<T extends AttendanceBoardRow>({ rows, n
  const unowned=rows.filter(r=>!r.owner_id);
  function card(row:T,reason:string,since?:string) {
   return <div key={row.id} className="rounded-xl border bg-background p-4 shadow-sm">
+   <span title={row.owner_id?'Vendedor responsável':'Negócio sem vendedor responsável'} className={`mb-3 inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${row.owner_id?'bg-muted/30 text-muted-foreground':'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200'}`}><User className="size-3 shrink-0" aria-hidden="true"/><span className="truncate">{row.owner_id?row.owner_name?.trim()||'Vendedor responsável':'Sem vendedor'}</span></span>
    <p className="font-semibold">{row.wa_contacts?.name||row.wa_contacts?.phone||'Cliente sem nome'}</p>
    <p className="mt-1 text-xs text-muted-foreground">{OPERATION_LABELS[row.operation as Operation]} · {FUNNEL_STAGE_LABELS[row.stage]??row.stage}</p>
    <p className="mt-3 text-sm">{reason}</p>

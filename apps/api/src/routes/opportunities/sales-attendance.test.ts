@@ -1,15 +1,23 @@
 import Fastify from 'fastify';
 import { beforeEach, expect, it, vi } from 'vitest';
-const m = vi.hoisted(() => ({ org: vi.fn(), opportunity: vi.fn(), rows: vi.fn(), record: vi.fn(), role: 'agent' }));
-vi.mock('@aula-agente/database', () => ({ getAdminClient: () => ({}), getOrganizationById: m.org, getOpportunityById: m.opportunity, getAttendanceSalesRows: m.rows, recordAttendanceSalesAction: m.record }));
+const m = vi.hoisted(() => ({ org: vi.fn(), opportunity: vi.fn(), rows: vi.fn(), record: vi.fn(), reps: vi.fn(), role: 'agent' }));
+vi.mock('@aula-agente/database', () => ({ getAdminClient: () => ({}), getOrganizationById: m.org, getOpportunityById: m.opportunity, getAttendanceSalesRows: m.rows, recordAttendanceSalesAction: m.record, listSalesReps: m.reps }));
 import routes from './sales-attendance.js';
 const id = '11111111-1111-4111-8111-111111111111';
 beforeEach(() => { vi.clearAllMocks(); m.role = 'agent'; m.org.mockResolvedValue({ settings: { sales_attendance_pilot_enabled: true } }); m.opportunity.mockResolvedValue({ id, organization_id: 'org', owner_id: 'user', operation: 'contemplated_letter', status: 'open' }); m.rows.mockResolvedValue([]); m.record.mockResolvedValue({ id, stage: 'proposal_sent' }); });
+beforeEach(()=>m.reps.mockResolvedValue([]));
 async function call(method: 'GET' | 'POST', url: string, payload?: any) {
  const app = Fastify(); app.addHook('preHandler', async (req: any) => { req.user = { id: 'user', memberships: [{ organization_id: 'org', role: m.role }] }; });
  await app.register(routes); const result = await app.inject({ method, url, payload }); await app.close(); return result;
 }
 const send = (payload: any = { request_id: id, action: 'proposal_sent', return_at: '2099-11-30T11:00:00.000Z' }) => call('POST', `/opportunities/${id}/sales-attendance-action`, payload);
+it('leitura identifica o responsável pelo dono do negócio, inclusive fora do rodízio', async () => {
+ m.reps.mockResolvedValue([{user_id:'u1',display_name:'Márcio'},{user_id:'u2',display_name:'Marina',availability:'out'}]);
+ m.rows.mockResolvedValue([{id:'a',owner_id:'u1'},{id:'b',owner_id:'u2'},{id:'c',owner_id:null},{id:'d',owner_id:'unknown'}]);
+ const response=await call('GET','/organizations/org/sales-attendance');
+ expect(response.statusCode).toBe(200);
+ expect(response.json().rows.map((r:any)=>r.owner_name)).toEqual(['Márcio','Marina',null,null]);
+});
 it('ação válida retorna etapa; omissão do retorno recebe sugestão do servidor', async () => {
  expect((await send()).json()).toMatchObject({ stage: 'proposal_sent' });
  expect((await send({ request_id: id, action: 'compatible_letter_search' })).statusCode).toBe(200);
