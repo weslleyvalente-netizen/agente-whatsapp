@@ -96,6 +96,10 @@ export interface OrganizationSettings {
   unanswered_lead_sweep_enabled?: boolean;
   /** Tela inicial "Precisam de resposta" (cliente aguardando resposta + lead sem primeiro atendimento). Opt-in: só `true` liga; ausente/false preserva o bloco "Tarefas urgentes". */
   needs_reply_queue_enabled?: boolean;
+  /** "Sem retorno do cliente" na fila do gestor (negócio aberto sem dono em que a última mensagem foi nossa). Só leitura. Ausente/false = desligado. Exige o gestor em needs_reply_queue_user_ids. */
+  unowned_stalled_queue_enabled?: boolean;
+  /** Minutos sem retorno do cliente para entrar na lista (30–1440; padrão 120). */
+  unowned_stalled_queue_minutes?: number;
   /** Piloto da fila "Precisam de resposta": ids de usuário (auth) que recebem a fila. Exige needs_reply_queue_enabled === true. Ausente/vazio = ninguém. */
   needs_reply_queue_user_ids?: string[];
   // Lembrete "Cutucar cliente": tarefa ao vendedor dono quando ele falou por último e o cliente sumiu (1, 3 e 7 dias úteis). Desligado por padrão.
