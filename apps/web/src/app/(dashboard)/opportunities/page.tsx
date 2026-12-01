@@ -22,6 +22,8 @@ import { OpportunityForm } from "@/components/opportunities/opportunity-form";
 
 import { AttendanceSalesBoardView, type AttendanceBoardRow } from '@/components/opportunities/sales-attendance-board';
 
+import { nextAttendance } from '@/lib/attendance-workflow';
+
 type AttendanceViewRow = OpportunityWithContact & AttendanceBoardRow;
 export default function OpportunitiesPage() {
   const { currentOrg } = useOrganization();
@@ -34,13 +36,15 @@ export default function OpportunitiesPage() {
   const [query, setQuery] = useState("");
   const searching = query.trim().length > 0;
   const [searchSelected, setSearchSelected] = useState<OpportunityWithContact | null>(null);
+  const [attendanceSelected,setAttendanceSelected]=useState(false);
+  const [attendanceNotice,setAttendanceNotice]=useState<string|null>(null);
   const [queueView,setQueueView]=useState(true);
   const [attendanceRows,setAttendanceRows]=useState<AttendanceViewRow[]>([]);
   const [attendanceError,setAttendanceError]=useState<string|null>(null);
   const attendanceEnabled=currentOrg?.settings.sales_attendance_pilot_enabled===true;
   const attendanceScope=useRef(currentOrg?.id);
   attendanceScope.current=currentOrg?.id;
-  useEffect(()=>{setAttendanceRows([]);setAttendanceError(null);setSearchSelected(null)},[currentOrg?.id]);
+  useEffect(()=>{setAttendanceRows([]);setAttendanceError(null);setSearchSelected(null);setAttendanceSelected(false);setAttendanceNotice(null)},[currentOrg?.id]);
   const [freezeFilter,setFreezeFilter]=useState("active");
   const [contactFilter,setContactFilter]=useState("all");
   const [status, setStatus] = useState("open");
@@ -180,8 +184,17 @@ export default function OpportunitiesPage() {
         </div>
       )}
       {!loading && !error && searching && <section className="space-y-3" aria-label="Resultados da busca"><p className="text-sm text-muted-foreground">{searchResults.length} negócio(s) encontrado(s)</p>{searchResults.map(o => <button key={o.id} type="button" className="block w-full rounded-lg border p-4 text-left hover:bg-muted/50" onClick={() => setSearchSelected(o)}><strong>{o.wa_contacts?.name || "Sem nome"}</strong><p className="text-sm text-muted-foreground">{o.wa_contacts?.phone} · {OPERATION_LABELS[o.operation]} · {statusLabel(o.status)} · {FUNNEL_STAGE_LABELS[o.stage] ?? o.stage}</p><p className="mt-1 text-sm">{o.product_model ?? o.product ?? o.next_action ?? "Abrir detalhes"}</p></button>)}{!searchResults.length && <p>Nenhum negócio encontrado. Confira também se o contato já possui uma oportunidade registrada.</p>}</section>}
-      {searchSelected && <OpportunityDetailDialog opportunity={attendanceRows.find(o=>o.id===searchSelected.id) ?? opportunities.find(o => o.id === searchSelected.id) ?? searchSelected} onClose={() => { setSearchSelected(null); clearConversaParam(); }} onChanged={fetchOpportunities}/>}
-      {!loading && !error && !searching && attendancePilotActive && <>{attendanceError && <p role="alert" className="text-sm text-destructive">Não foi possível atualizar a fila de atendimento: {attendanceError} <Button size="sm" variant="outline" onClick={()=>fetchOpportunities()}>Tentar novamente</Button></p>}<AttendanceSalesBoardView rows={attendanceRows} now={new Date().toISOString()} onOpen={row=>setSearchSelected(row)}/></>}
+      {attendanceNotice&&<p role="status" className="rounded-lg border p-3 text-sm">{attendanceNotice}</p>}
+      {searchSelected && <OpportunityDetailDialog key={searchSelected.id} startInConversation={attendanceSelected} onNextAttendance={attendanceSelected?async()=>{
+        const orgId=currentOrg?.id;if(!orgId)return;
+        const result=await apiFetch(`/organizations/${orgId}/sales-attendance`);
+        if(attendanceScope.current!==orgId)return;
+        const rows:AttendanceViewRow[]=result.rows??[];setAttendanceRows(rows);
+        const next=nextAttendance(rows,searchSelected.contact_id,new Date().toISOString());
+        setSearchSelected(next);clearConversaParam();
+        if(!next){setAttendanceSelected(false);setAttendanceNotice('Nenhum outro atendimento pendente na sua fila agora. Retornos futuros continuam programados.');}
+      }:undefined} opportunity={attendanceRows.find(o=>o.id===searchSelected.id) ?? opportunities.find(o => o.id === searchSelected.id) ?? searchSelected} onClose={() => { setSearchSelected(null); setAttendanceSelected(false); clearConversaParam(); }} onChanged={fetchOpportunities}/>}
+      {!loading && !error && !searching && attendancePilotActive && <>{attendanceError && <p role="alert" className="text-sm text-destructive">Não foi possível atualizar a fila de atendimento: {attendanceError} <Button size="sm" variant="outline" onClick={()=>fetchOpportunities()}>Tentar novamente</Button></p>}<AttendanceSalesBoardView rows={attendanceRows} now={new Date().toISOString()} onOpen={row=>{setAttendanceSelected(true);setAttendanceNotice(null);setSearchSelected(row)}}/></>}
       {!loading && !error && !searching && !attendancePilotActive && (
         <OpportunityKanban queueMode={currentOrg?.settings.sales_action_queue_enabled===true && queueView && status==="open"} workspaceEnabled={(currentOrg?.settings.sales_workspace_enabled === true || currentOrg?.settings.sales_action_queue_enabled === true || attendanceEnabled) && status === "open"} operation={operation} opportunities={opportunitiesForTab} onChanged={fetchOpportunities} />
       )}

@@ -1,11 +1,12 @@
 "use client";
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { OPERATION_LABELS, type Operation, buildAttendanceWork, classifyAttendanceWork, formatWaiting, FUNNEL_STAGE_LABELS, ATTENDANCE_WORK_LABELS, type AttendanceWorkRow } from '@aula-agente/shared';
 import { Button } from '@/components/ui/button';
 import { User } from 'lucide-react';
 export type AttendanceBoardRow = AttendanceWorkRow & { owner_name?:string|null;wa_contacts?: { name:string|null;phone:string }|null };
 export function AttendanceSalesBoardView<T extends AttendanceBoardRow>({ rows, now, onOpen }: { rows:T[];now:string;onOpen:(row:T)=>void }) {
  const work=useMemo(()=>buildAttendanceWork(rows,now),[rows,now]);
+ const [activeGroup,setActiveGroup]=useState<keyof typeof ATTENDANCE_WORK_LABELS>('reply');
  const actionable=new Set(work.map(c=>c.row.contact_id));
  const later=rows.filter(r=>!actionable.has(r.contact_id));
  const unowned=rows.filter(r=>!r.owner_id);
@@ -21,15 +22,16 @@ export function AttendanceSalesBoardView<T extends AttendanceBoardRow>({ rows, n
  }
  return <section aria-label="Fila de atendimento" className="space-y-4">
   <div><h2 className="text-lg font-semibold">Atender agora · todos os funis</h2><p className="text-sm text-muted-foreground">Os cartões se organizam pelas ações pendentes. As etapas comerciais continuam no negócio.</p></div>
+  <nav aria-label="Escolher fila de atendimento" className="sticky top-0 z-10 grid grid-cols-3 gap-1 rounded-xl border bg-background p-1 md:hidden">{(Object.keys(ATTENDANCE_WORK_LABELS) as Array<keyof typeof ATTENDANCE_WORK_LABELS>).map(group=><Button key={group} variant={activeGroup===group?'default':'ghost'} className="h-auto min-h-14 min-w-0 flex-col whitespace-normal px-1 py-2 text-xs" aria-pressed={activeGroup===group} onClick={()=>setActiveGroup(group)}>{ATTENDANCE_WORK_LABELS[group]}<span>{work.filter(item=>item.group===group).length}</span></Button>)}</nav>
   <div className="grid items-start gap-4 md:grid-cols-3">
    {(Object.keys(ATTENDANCE_WORK_LABELS) as Array<keyof typeof ATTENDANCE_WORK_LABELS>).map(group=>{
     const items=work.filter(i=>i.group===group);
     const recent=items.filter(i=>Date.parse(now)-Date.parse(i.since)<=7*86400000);
     const older=items.filter(i=>Date.parse(now)-Date.parse(i.since)>7*86400000);
     const renderItem=(i:typeof items[number])=><div key={i.row.contact_id}>{card(i.row,i.reason,i.since)}{i.related.length>1&&<details className="px-2 py-2 text-xs"><summary className="cursor-pointer">{i.related.length} negócios deste cliente</summary>{i.related.map(r=><button key={r.id} type="button" className="block py-2 text-left underline" onClick={()=>onOpen(r)}>{FUNNEL_STAGE_LABELS[r.stage]??r.stage} · {classifyAttendanceWork(r,now).reason}</button>)}</details>}</div>;
-    return <section key={group} aria-label={ATTENDANCE_WORK_LABELS[group]} className="min-w-0 rounded-2xl bg-muted/40 p-3">
+    return <section key={group} aria-label={ATTENDANCE_WORK_LABELS[group]} className={`${activeGroup===group?'block':'hidden'} min-w-0 rounded-2xl bg-muted/40 p-3 md:block`}>
      <h3 className="mb-3 flex items-center justify-between gap-2 text-sm font-semibold">{ATTENDANCE_WORK_LABELS[group]}<span className="rounded-full bg-background px-2 py-1 text-xs">{items.length}</span></h3>
-     <div className="max-h-[65vh] space-y-3 overflow-y-auto pr-1">
+     <div className="space-y-3 pr-1 md:max-h-[65vh] md:overflow-y-auto">
       {recent.map(renderItem)}
       {older.length>0&&<details open={recent.length===0} className="rounded-lg border border-amber-200 p-2"><summary className="cursor-pointer text-xs font-medium">Pendências anteriores · mais de 7 dias ({older.length})</summary><div className="mt-3 space-y-3">{older.map(renderItem)}</div></details>}
       {!items.length&&<p className="rounded-xl border border-dashed p-5 text-center text-sm text-muted-foreground">Nenhum atendimento pendente aqui.</p>}
