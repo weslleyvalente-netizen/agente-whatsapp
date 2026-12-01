@@ -2,7 +2,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import { AttendanceSalesBoardView, type AttendanceBoardRow } from './sales-attendance-board';
-import { AttendanceActionBarView } from './sales-attendance-actions';
+import { AttendanceActionBarView, AttendanceOutcomeChoicesView } from './sales-attendance-actions';
 import type { AttendanceWorkRow } from '@aula-agente/shared';
 const base: AttendanceWorkRow & { wa_contacts: { name: string; phone: string } } = { id:'o',contact_id:'c',operation:'contemplated_letter',status:'open',owner_id:'u',stage:'proposal_sent',created_at:'2026-11-20T12:00:00Z',next_action_due_date:null,frozen_until:null,waiting_on_until:null,waiting_on:null,tasks:[],messages:[],wa_contacts:{name:'Cliente exemplo',phone:'5562000000000'} };
 it('identifica o vendedor no card e diferencia negócio sem responsável',()=>{
@@ -17,7 +17,14 @@ it('mostra os três grupos sem drag e preserva carteira fora das colunas', () =>
 });
 it('ações no ponto de resposta distinguem declaração de envio e etapa comercial', () => {
  const html = renderToStaticMarkup(<AttendanceActionBarView stage="compatible_letter_search" busy={false} onAction={()=>{}} onCloseDeal={()=>{}} />);
- expect(html).toContain('Enviei opções'); expect(html).toContain('Agendar retorno'); expect(html).toContain('Busca de carta compatível'); expect(html).toContain('Mais ações'); expect(html).not.toContain('Mensagem enviada com sucesso');
+ expect(html).toContain('Enviei opções'); expect(html).toContain('Agendar retorno'); expect(html).toContain('Busca de carta compatível'); expect(html).toContain('Concluir atendimento'); expect(html).not.toContain('absolute bottom-full'); expect(html).not.toContain('Mensagem enviada com sucesso');
+});
+it('resultados aparecem como botões por modalidade, com esperas sem avanço',()=>{
+ const html=renderToStaticMarkup(<AttendanceOutcomeChoicesView operation="financing" busy={false} onAction={()=>{}} onCloseDeal={()=>{}}/>);
+ for(const label of ['Solicitei documentos','Enviei para análise bancária','Aguardando cliente','Aguardando banco','Continuar depois','Venda concluída','Não vai seguir'])expect(html).toContain(label);
+ expect(html).not.toContain('<summary');
+ const consortium=renderToStaticMarkup(<AttendanceOutcomeChoicesView operation="consortium" busy={false} onAction={()=>{}} onCloseDeal={()=>{}}/>);
+ expect(consortium).toContain('Enviei simulação');expect(consortium).not.toContain('Aguardando banco');
 });
 it('passivo antigo continua acessível sem esconder mensagens recentes na mesma coluna',()=>{
  const messages=(since:string)=>[{conversation_id:'v',had_human_reply:true,pending_handoff_at:null,waiting_since:since,unanswered_contents:['Qual a entrada?']}];

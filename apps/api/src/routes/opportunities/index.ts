@@ -348,6 +348,9 @@ export default async function opportunityRoutes(app: FastifyInstance) {
       if (existing.status === "void") return reply.status(409).send({ error: VOID_LOCKED });
 
       try {
+        if (!isManager(membership.role) && (await getOrganizationById(db,existing.organization_id))?.settings.sales_attendance_pilot_enabled===true) {
+          return reply.status(409).send({error:'Use Concluir atendimento e confirme o resultado com o próximo retorno.'});
+        }
         const opportunity = await changeStage(
           db,
           request.params.opportunityId,

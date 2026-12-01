@@ -1,60 +1,71 @@
 "use client";
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { FUNNEL_STAGE_LABELS, OPERATION_LABELS, attendanceActionsFor, primaryAttendanceAction, ATTENDANCE_ACTIONS, resolveBusinessCalendar, suggestAttendanceReturn, type AttendanceSalesAction, type Opportunity, type Operation } from '@aula-agente/shared';
 import { useOrganization } from '@/providers/organization-provider';
 import { apiFetch } from '@/lib/api';
 import { formatAttendanceReturnLocal, parseAttendanceReturnLocal } from '@/lib/attendance-return-time';
 import { Button } from '@/components/ui/button';
+import { Dialog,DialogContent,DialogHeader,DialogTitle,DialogDescription } from '@/components/ui/dialog';
 
-export function AttendanceActionBarView({ operation='contemplated_letter', stage, busy, onAction, onCloseDeal }: { operation?: Operation; stage: string; busy: boolean; onAction: (action: AttendanceSalesAction) => void; onCloseDeal: (outcome: 'won'|'lost') => void }) {
- const primary = primaryAttendanceAction(operation,stage);
- const actions=attendanceActionsFor(operation);
- const label=(id:string)=>actions.find(a=>a.id===id)?.label??ATTENDANCE_ACTIONS[id]?.label;
- return <section aria-label="Ações comerciais" className="border-b bg-background px-3 py-2">
-  <p className="mb-2 text-xs text-muted-foreground">{OPERATION_LABELS[operation]} · <strong className="text-foreground">{FUNNEL_STAGE_LABELS[stage] ?? stage}</strong></p>
-  <div className="flex flex-wrap items-center gap-2">
-   <Button className="min-h-10" disabled={busy} onClick={()=>primary==='won'?onCloseDeal('won'):onAction(primary)}>{primary==='won'?'Registrar venda':label(primary)}</Button>
-   {primary!=='schedule' && <Button variant="outline" className="min-h-10" disabled={busy} onClick={()=>onAction('schedule')}>Agendar retorno</Button>}
-   <details className="relative"><summary className="cursor-pointer rounded px-2 py-2 text-xs">Mais ações</summary><div className="absolute bottom-full right-0 z-30 mb-2 grid w-60 gap-1 rounded-lg border bg-background p-2 shadow-lg">
-    {actions.map(a=>a.id).filter(a=>a!==primary&&a!=='schedule').map(a=><Button key={a} variant="ghost" className="justify-start" disabled={busy} onClick={e=>{e.currentTarget.closest('details')?.removeAttribute('open');onAction(a)}}>{label(a)}</Button>)}
-    {primary!=='won'&&<Button variant="ghost" disabled={busy} onClick={()=>onCloseDeal('won')}>Registrar venda</Button>}<Button variant="ghost" disabled={busy} onClick={()=>onCloseDeal('lost')}>Encerrar negociação</Button>
-   </div></details>
+const WAIT_LABELS:Record<string,string>={waiting_customer:'Aguardando cliente',waiting_bank:'Aguardando banco',continue_later:'Continuar depois'};
+type ChoicesProps={operation:Operation;busy:boolean;onAction:(action:string)=>void;onCloseDeal:(outcome:'won'|'lost')=>void};
+export function AttendanceOutcomeChoicesView({operation,busy,onAction,onCloseDeal}:ChoicesProps){
+ const actions=attendanceActionsFor(operation).filter(a=>a.id!=='schedule');
+ return <div className="min-w-0 space-y-4">
+  <div><p className="mb-2 text-sm font-medium">O que aconteceu?</p><div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">{actions.map(a=><Button key={a.id} variant="outline" className="h-auto min-h-12 w-full justify-start whitespace-normal break-words px-3 py-3 text-left" disabled={busy} onClick={()=>onAction(a.id)}>{a.label}</Button>)}</div></div>
+  <div><p className="mb-2 text-sm font-medium">A etapa continua a mesma</p><div className="grid min-w-0 grid-cols-1 gap-2 sm:grid-cols-2">{Object.entries(WAIT_LABELS).filter(([key])=>key!=='waiting_bank'||['financing','contemplated_letter'].includes(operation)).map(([key,label])=><Button key={key} variant="outline" className="h-auto min-h-12 w-full justify-start whitespace-normal px-3 py-3 text-left" disabled={busy} onClick={()=>onAction(key)}>{label}</Button>)}</div></div>
+  <div className="grid grid-cols-1 gap-2 border-t pt-3 sm:grid-cols-2"><Button className="min-h-12 whitespace-normal" disabled={busy} onClick={()=>onCloseDeal('won')}>Venda concluída</Button><Button variant="outline" className="min-h-12 whitespace-normal" disabled={busy} onClick={()=>onCloseDeal('lost')}>Não vai seguir</Button></div>
+ </div>;
+}
+export function AttendanceActionBarView({ operation='contemplated_letter', stage, busy, onAction, onCloseDeal,onComplete }: { operation?: Operation; stage: string; busy: boolean; onAction: (action: AttendanceSalesAction) => void; onCloseDeal: (outcome: 'won'|'lost') => void;onComplete?:()=>void }) {
+ const primary=primaryAttendanceAction(operation,stage),actions=attendanceActionsFor(operation);
+ return <section aria-label="Ações comerciais" className="min-w-0 border-b bg-background px-3 py-2">
+  <p className="mb-2 text-xs text-muted-foreground">{OPERATION_LABELS[operation]} · <strong className="text-foreground">{FUNNEL_STAGE_LABELS[stage]??stage}</strong></p>
+  <div className="grid min-w-0 grid-cols-2 gap-2">
+   <Button className="h-auto min-h-11 w-full whitespace-normal px-3 py-2" disabled={busy} onClick={()=>primary==='won'?onCloseDeal('won'):onAction(primary)}>{primary==='won'?'Registrar venda':actions.find(a=>a.id===primary)?.label??ATTENDANCE_ACTIONS[primary]?.label}</Button>
+   <Button variant="outline" className="h-auto min-h-11 w-full whitespace-normal px-3 py-2" disabled={busy} onClick={onComplete}>Concluir atendimento</Button>
   </div>
+  {primary!=='schedule'&&<Button variant="ghost" className="mt-1 min-h-10 w-full whitespace-normal" disabled={busy} onClick={()=>onAction('continue_later')}>Agendar retorno</Button>}
  </section>;
 }
-export function AttendanceSalesActions({ opportunity, onChanged, onCloseDeal }: { opportunity: Opportunity; onChanged: () => void; onCloseDeal: (outcome:'won'|'lost')=>void }) {
- const { currentOrg } = useOrganization();
- const [action,setAction] = useState<AttendanceSalesAction|null>(null);
- const [date,setDate] = useState(''); const [busy,setBusy] = useState(false); const [error,setError] = useState<string|null>(null);
- const [saved,setSaved] = useState<string|null>(null);
- const pending = useRef<{ signature:string; id:string }|null>(null);
- const calendar = resolveBusinessCalendar(currentOrg?.settings.business_calendar);
- function choose(next:AttendanceSalesAction) {
-  try { setDate(formatAttendanceReturnLocal(suggestAttendanceReturn(new Date(),calendar),calendar.timeZone)); setAction(next); setError(null); setSaved(null); pending.current=null; }
-  catch(err){ setError((err as Error).message); }
+export function AttendanceSalesActions({ opportunity, onChanged, onCloseDeal, requestedAction, onRequestHandled }: { opportunity: Opportunity; onChanged: () => void; onCloseDeal: (outcome:'won'|'lost')=>void;requestedAction?:string|null;onRequestHandled?:()=>void }) {
+ const {currentOrg}=useOrganization();
+ const [open,setOpen]=useState(false),[action,setAction]=useState<string|null>(null),[date,setDate]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState<string|null>(null),[saved,setSaved]=useState<string|null>(null);
+ const pending=useRef<{signature:string;id:string}|null>(null);
+ const calendar=resolveBusinessCalendar(currentOrg?.settings.business_calendar);
+ const actionLabel=action?WAIT_LABELS[action]??attendanceActionsFor(opportunity.operation).find(a=>a.id===action)?.label:null;
+ function choose(next:string){
+  try{setDate(formatAttendanceReturnLocal(suggestAttendanceReturn(new Date(),calendar),calendar.timeZone));setAction(next==='schedule'?'continue_later':next);setOpen(true);setError(null);setSaved(null);pending.current=null;}
+  catch(err){setError((err as Error).message);}
  }
- async function save() {
+ useEffect(()=>{if(!requestedAction)return;if(requestedAction==='choose'){setAction(null);setError(null);setOpen(true)}else choose(requestedAction);onRequestHandled?.();},[requestedAction]);
+ function closeDeal(outcome:'won'|'lost'){setOpen(false);setAction(null);onCloseDeal(outcome);}
+ async function save(){
   if(!action||busy)return;
   const returnAt=parseAttendanceReturnLocal(date,calendar.timeZone);
-  if(!returnAt){setError('Informe uma data e horário válidos');return;}
+  if(!returnAt){setError('Informe a data e o horário do próximo retorno');return;}
   const signature=`${opportunity.id}:${action}:${returnAt}`;
   if(pending.current?.signature!==signature)pending.current={signature,id:crypto.randomUUID()};
   setBusy(true);setError(null);
-  try {
-   await apiFetch(`/opportunities/${opportunity.id}/sales-attendance-action`,{method:'POST',body:JSON.stringify({request_id:pending.current.id,action,return_at:returnAt})});
-   setSaved('Ação registrada e retorno programado.');setAction(null);pending.current=null;onChanged();
-  } catch(err){setError((err as Error).message);} finally {setBusy(false);}
+  try{await apiFetch(`/opportunities/${opportunity.id}/sales-attendance-completion`,{method:'POST',body:JSON.stringify({request_id:pending.current.id,result:action,return_at:returnAt})});setSaved('Resultado registrado e próximo retorno programado.');setAction(null);setOpen(false);pending.current=null;onChanged();}
+  catch(err){setError((err as Error).message);}finally{setBusy(false);}
  }
- return <div className="shrink-0">
-  <AttendanceActionBarView operation={opportunity.operation} stage={opportunity.stage} busy={busy} onAction={choose} onCloseDeal={onCloseDeal}/>
-  {action && <div className="max-h-56 space-y-2 overflow-y-auto border-b bg-muted/30 px-3 py-2">
-   <p className="text-sm font-medium">{attendanceActionsFor(opportunity.operation).find(a=>a.id===action)?.label}</p>
-   <p className="text-xs text-muted-foreground">{action==='analysis_transfer'?'Registre quando o cliente escolheu uma carta e o processo começou. Isso não conclui a venda.':action==='proposal_sent'?'Registra que você apresentou as opções, inclusive pelo celular. Este botão não envia mensagem.':'Registre o próximo passo e quando conferir novamente.'}</p>
-   <label className="block text-xs">Próximo acompanhamento · {calendar.timeZone}<input aria-label="Data e horário do retorno" type="datetime-local" className="mt-1 block w-full rounded border bg-background p-2 text-sm" value={date} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
-   {opportunity.frozen_until && <p className="text-xs text-amber-700">Há um retorno congelado até {opportunity.frozen_until}. Para antecipar a retomada, use Reagendar / descongelar no negócio.</p>}
-   <div className="flex gap-2"><Button size="sm" disabled={busy} onClick={save}>{busy?'Registrando…':'Confirmar e programar retorno'}</Button><Button size="sm" variant="ghost" disabled={busy} onClick={()=>setAction(null)}>Cancelar</Button></div>
-  </div>}
-  {error&&<p role="alert" className="px-3 py-2 text-xs text-destructive">{error}</p>}
+ return <div className="min-w-0 shrink-0">
+  <AttendanceActionBarView operation={opportunity.operation} stage={opportunity.stage} busy={busy} onAction={choose} onCloseDeal={closeDeal} onComplete={()=>{setAction(null);setError(null);setOpen(true)}}/>
+  <Dialog open={open} onOpenChange={value=>{if(!busy)setOpen(value)}}>
+   <DialogContent className="max-h-[85dvh] min-w-0 overflow-y-auto sm:max-w-lg" showCloseButton={!busy}>
+    <DialogHeader className="pr-10"><DialogTitle>Concluir atendimento</DialogTitle><DialogDescription>{OPERATION_LABELS[opportunity.operation]} · {FUNNEL_STAGE_LABELS[opportunity.stage]??opportunity.stage}</DialogDescription></DialogHeader>
+    {!action?<AttendanceOutcomeChoicesView operation={opportunity.operation} busy={busy} onAction={choose} onCloseDeal={closeDeal}/>:<div className="min-w-0 space-y-4">
+     <p className="text-base font-semibold">{actionLabel}</p>
+     <p className="text-sm text-muted-foreground">{WAIT_LABELS[action]?'A etapa comercial será mantida. Defina quando revisar este atendimento.':'O resultado e o retorno serão registrados juntos. Este botão não envia mensagem ao cliente.'}</p>
+     <label className="block min-w-0 text-sm font-medium">Próximo retorno obrigatório<input aria-label="Data e horário do retorno" required type="datetime-local" className="mt-2 block min-w-0 w-full max-w-full rounded border bg-background px-2 py-3 text-sm" value={date} disabled={busy} onChange={e=>setDate(e.target.value)}/></label>
+     {opportunity.frozen_until&&<p className="text-xs text-amber-700">Há congelamento até {opportunity.frozen_until}. Use Reagendar / descongelar para antecipar a retomada.</p>}
+     <div className="grid grid-cols-1 gap-2 sm:grid-cols-2"><Button className="h-auto min-h-12 whitespace-normal" disabled={busy||!date} onClick={save}>{busy?'Registrando…':'Confirmar resultado e retorno'}</Button><Button className="min-h-12" variant="outline" disabled={busy} onClick={()=>{setAction(null);setError(null)}}>Escolher outro resultado</Button></div>
+    </div>}
+    {error&&<p role="alert" className="break-words text-sm text-destructive">{error}</p>}
+   </DialogContent>
+  </Dialog>
+  {error&&!open&&<p role="alert" className="px-3 py-2 text-xs text-destructive">{error}</p>}
   {saved&&<p role="status" className="px-3 py-1 text-xs text-emerald-700">{saved}</p>}
  </div>;
 }

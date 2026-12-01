@@ -19,6 +19,13 @@ beforeEach(() => {
   m.getOpportunityEvents.mockResolvedValue([]); m.getOpenTasksByContact.mockResolvedValue([]);
 });
 describe("opportunity details visibility", () => {
+  it('vendedor no piloto usa resultado com retorno em vez de avanço direto sem acompanhamento',async()=>{
+    m.getOrganizationById.mockResolvedValueOnce({settings:{sales_attendance_pilot_enabled:true}});
+    m.getOpportunityById.mockResolvedValue({id:'o',organization_id:'org-1',owner_id:'marina-user',status:'open'});
+    const app=Fastify();await app.register(routes);
+    const response=await app.inject({method:'POST',url:'/opportunities/o/stage',payload:{stage:'proposal_sent',evidence:'Proposta entregue ao cliente'}});await app.close();
+    expect(response.statusCode).toBe(409);expect(response.json().error).toContain('retorno');
+  });
   const opp = (owner: string | null) => m.getOpportunityById.mockResolvedValue({ id: "o", organization_id: "org-1", contact_id: "c", owner_id: owner });
   it("vendedor não vê o lead de outro vendedor", async () => {
     opp("marcio-user"); const r = await get("/opportunities/o/details");
