@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import Fastify from "fastify";
 const m = vi.hoisted(() => ({
-  role: { value: "agent" }, getOrganizationById: vi.fn(), listAttentionCandidates: vi.fn(), listSalesReps: vi.fn(),
+  role: { value: "agent" }, getOrganizationById: vi.fn(), listAttentionCandidates: vi.fn(), listSalesReps: vi.fn(), listUnownedStalledCandidates: vi.fn(),
 }));
 vi.mock("@aula-agente/database", () => ({ ...m, getAdminClient: () => ({}) }));
 vi.mock("../../middleware/auth.js", () => ({ authMiddleware: async (req: any) => { req.user = { id: "marina-user", memberships: [{ organization_id: "org-1", role: m.role.value }] }; } }));
@@ -87,5 +87,38 @@ describe("dashboard/needs-reply", () => {
     const j = (await get()).json();
     expect(j.awaiting.items.map((i: any) => i.conversationId)).toEqual(["novo"]); expect(j.awaiting.total).toBe(1);
     expect(j.awaiting.older.items.map((i: any) => i.conversationId)).toEqual(["velho"]); expect(j.awaiting.older.total).toBe(1);
+  });
+});
+
+describe("dashboard/needs-reply: 'Sem retorno do cliente' (negócio sem dono)", () => {
+  const stalled = (id: string, contact: string, minutes: number, role = "agent") => ({ conversation_id: id, contact_id: contact, contact_name: "Andrey", contact_phone: "5511", last_message_role: role, last_message_at: ago(minutes) });
+  const withFlag = (extra: Record<string, unknown> = {}) => m.getOrganizationById.mockResolvedValue({ settings: { lead_distribution_enabled: true, needs_reply_queue_enabled: true, needs_reply_queue_user_ids: ["marina-user"], unowned_stalled_queue_enabled: true, ...extra } });
+  beforeEach(() => { m.role.value = "owner"; m.listUnownedStalledCandidates.mockResolvedValue([stalled("andrey", "p-andrey", 180)]); });
+
+  it("flag desligada (ausente): não consulta e não devolve a lista", async () => {
+    m.getOrganizationById.mockResolvedValue({ settings: { lead_distribution_enabled: true, needs_reply_queue_enabled: true, needs_reply_queue_user_ids: ["marina-user"] } });
+    const j = (await get()).json(); expect(m.listUnownedStalledCandidates).not.toHaveBeenCalled(); expect(j.unownedStalled ?? null).toBeNull();
+  });
+  it("gestor com a flag: vê o negócio sem dono parado há 3 h", async () => {
+    withFlag(); const j = (await get()).json();
+    expect(j.unownedStalled.items.map((i: any) => [i.conversationId, i.waitingMinutes >= 180])).toEqual([["andrey", true]]);
+  });
+  it("vendedor nunca recebe a lista, nem consulta o banco para ela", async () => {
+    m.role.value = "agent"; withFlag(); const j = (await get()).json();
+    expect(m.listUnownedStalledCandidates).not.toHaveBeenCalled(); expect(j.unownedStalled ?? null).toBeNull();
+  });
+  it("respeita o tempo configurado (padrão 2 h; 4 h deixa de fora quem espera 3 h)", async () => {
+    withFlag({ unowned_stalled_queue_minutes: 240 }); expect((await get()).json().unownedStalled.total).toBe(0);
+  });
+  it("cliente que já está em 'Sem dono' (aguardando resposta) não repete", async () => {
+    withFlag(); m.listAttentionCandidates.mockResolvedValue([row("c-andrey", null, { contact_id: "p-andrey", is_human_takeover: true })]);
+    expect((await get()).json().unownedStalled.total).toBe(0);
+  });
+  it("falha ao montar a lista não derruba o resto da fila", async () => {
+    withFlag(); m.listUnownedStalledCandidates.mockRejectedValue(new Error("db"));
+    const r = await get(); const j = r.json(); expect(r.statusCode).toBe(200); expect(j.enabled).toBe(true); expect(j.awaiting.items.length).toBeGreaterThan(0); expect(j.unownedStalled).toBeNull();
+  });
+  it("é somente leitura: nenhuma gravação", async () => {
+    withFlag(); await get(); expect(Object.keys(m).filter((k) => /^(create|update|insert|delete|set|assign)/i.test(k))).toEqual([]);
   });
 });

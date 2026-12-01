@@ -11,6 +11,7 @@ import {
   getOpenTasksWithScoreInputs,
   getFollowupMetrics,
   listAttentionCandidates,
+  listUnownedStalledCandidates,
   type OpenTaskWithScoreInputs,
 } from "@aula-agente/database";
 import {
@@ -23,6 +24,10 @@ import {
   buildAttentionQueue,
   isAttentionTruncated,
   isNeedsReplyQueueEnabledFor,
+  isUnownedStalledQueueEnabled,
+  resolveUnownedStalledMinutes,
+  buildUnownedStalledList,
+  type AttentionList,
   type Operation,
   type WaitingOn,
   type QualificationUrgency,
@@ -375,8 +380,20 @@ export default async function dashboardRoutes(app: FastifyInstance) {
       ]);
       const queue = buildAttentionQueue(candidates, { viewer });
       const ownerNames = Object.fromEntries(reps.map((r) => [r.user_id, r.display_name]));
+      // "Sem retorno do cliente": só gestor e só com a flag. Falha aqui nunca derruba o resto da fila (a lista some, o restante segue).
+      let unownedStalled: AttentionList | null = null;
+      if (viewer.mode === "all" && isUnownedStalledQueueEnabled(org.settings)) {
+        try {
+          const listed = new Set<string>();
+          for (const l of [queue.unowned?.awaiting, queue.unowned?.newLeads]) for (const i of [...(l?.items ?? []), ...(l?.older.items ?? [])]) listed.add(i.contactId);
+          const stalled = await listUnownedStalledCandidates(db, organizationId, new Date().toISOString());
+          unownedStalled = buildUnownedStalledList(stalled.map((c) => ({ ...c, already_listed: listed.has(c.contact_id) })), { minMinutes: resolveUnownedStalledMinutes(org.settings) });
+        } catch (err) {
+          request.log.error({ err, organizationId }, "Failed to load unowned stalled list for needs-reply");
+        }
+      }
       // truncated: o banco cortou casos pelo limite (devolve os mais antigos); os contadores passam a ser "pelo menos".
-      return { enabled: true, truncated: isAttentionTruncated(candidates), ownerNames, ...queue };
+      return { enabled: true, truncated: isAttentionTruncated(candidates), ownerNames, ...queue, unownedStalled };
     }
   );
 

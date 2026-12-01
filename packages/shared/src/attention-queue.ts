@@ -41,6 +41,8 @@ export interface AttentionLists { awaiting: AttentionList; newLeads: AttentionLi
 export interface AttentionQueue extends AttentionLists {
   /** Conversas e leads sem dono, só para quem tem permissão de ver (gestor). null para os demais. */
   unowned: AttentionLists | null;
+  /** Negócio aberto sem dono em que a última mensagem foi nossa e o cliente não voltou (gestor; só com a flag ligada). null = recurso desligado ou sem permissão. */
+  unownedStalled?: AttentionList | null;
 }
 
 /**
@@ -91,7 +93,7 @@ export function isAwaitingHumanReply(c: Pick<AttentionCandidate, "had_human_repl
   return contents.some((text) => isSubstantiveCustomerMessage(text));
 }
 
-const toItem = (c: AttentionCandidate, nowMs: number): AttentionItem => ({
+export const toAttentionItem = (c: AttentionCandidate, nowMs: number): AttentionItem => ({
   conversationId: c.conversation_id,
   contactId: c.contact_id,
   contactName: c.contact_name,
@@ -104,7 +106,7 @@ const toItem = (c: AttentionCandidate, nowMs: number): AttentionItem => ({
 const oldestFirst = (a: AttentionItem, b: AttentionItem) =>
   Date.parse(a.waitingSince) - Date.parse(b.waitingSince) || a.conversationId.localeCompare(b.conversationId);
 
-function toList(items: AttentionItem[], limit: number): AttentionList {
+export function toAttentionList(items: AttentionItem[], limit: number): AttentionList {
   const sorted = [...items].sort(oldestFirst);
   const cutoffMin = ATTENTION_RECENT_DAYS * 24 * 60;
   const recent = sorted.filter((i) => i.waitingMinutes <= cutoffMin);
@@ -149,8 +151,8 @@ export function buildAttentionQueue(
     }
     const kept = [...byContact.values()];
     return {
-      awaiting: toList(kept.filter((c) => c.kind === "awaiting").map((c) => toItem(c, nowMs)), limit),
-      newLeads: toList(kept.filter((c) => c.kind === "new_lead").map((c) => toItem(c, nowMs)), limit),
+      awaiting: toAttentionList(kept.filter((c) => c.kind === "awaiting").map((c) => toAttentionItem(c, nowMs)), limit),
+      newLeads: toAttentionList(kept.filter((c) => c.kind === "new_lead").map((c) => toAttentionItem(c, nowMs)), limit),
     };
   };
 

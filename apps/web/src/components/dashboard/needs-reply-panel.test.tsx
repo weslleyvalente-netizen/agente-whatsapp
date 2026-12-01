@@ -38,4 +38,11 @@ describe("NeedsReplyPanel", () => {
     expect(html(base({ truncated: false }))).not.toContain("Lista parcial");
     expect(html(base())).not.toContain("Lista parcial");
   });
+  it("'Sem retorno do cliente' só aparece para gestor, com a lista; sem a flag (ausente/null/vazia) o bloco some", () => {
+    const out = html(base({ unownedStalled: list([item("s", "Andrey", 130, null)]) }));
+    expect(out).toContain("Sem retorno do cliente e sem dono (visível só para gestores)"); expect(out).toContain("Andrey"); expect(out).toContain("esperando há 2 h");
+    expect(html(base())).not.toContain("Sem retorno do cliente");
+    expect(html(base({ unownedStalled: null }))).not.toContain("Sem retorno do cliente");
+    expect(html(base({ unownedStalled: list([]) }))).not.toContain("Sem retorno do cliente");
+  });
 });

@@ -63,6 +63,12 @@ export function NeedsReplyPanel({ data }: { data: NeedsReplyData }) {
         {data.truncated && <p className="rounded-md bg-muted px-3 py-2 text-xs text-muted-foreground">Lista parcial: há mais casos do que o limite de consulta. Os números abaixo são o mínimo e aparecem primeiro os mais antigos.</p>}
         <List title="Cliente aguardando resposta" hint="mensagem do cliente sem resposta humana" list={data.awaiting} ownerNames={data.ownerNames} showOwner={showOwner} empty="Nenhum cliente aguardando resposta." />
         <List title="Lead sem primeiro atendimento" hint="lead recebido, ainda sem mensagem humana" list={data.newLeads} ownerNames={data.ownerNames} showOwner={showOwner} empty="Nenhum lead sem primeiro atendimento." />
+        {data.unownedStalled && attentionListTotal(data.unownedStalled) > 0 && (
+          <div className="space-y-4 border-t border-border pt-4">
+            <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Sem retorno do cliente e sem dono (visível só para gestores)</p>
+            <List title="Negócio sem vendedor, cliente não respondeu" hint="última mensagem foi nossa" list={data.unownedStalled} ownerNames={data.ownerNames} showOwner={false} empty="Nenhum." />
+          </div>
+        )}
         {data.unowned && (attentionListTotal(data.unowned.awaiting) > 0 || attentionListTotal(data.unowned.newLeads) > 0) && (
           <div className="space-y-4 border-t border-border pt-4">
             <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Sem dono (visível só para gestores)</p>
