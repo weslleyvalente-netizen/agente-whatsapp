@@ -55,13 +55,17 @@ export function OpportunityDetailDialog({ opportunity, onClose, onChanged }: { o
   const viewport=window.visualViewport;
   const resize=()=>{
    setMobileChatHeight(window.innerWidth<768 ? viewport?.height??window.innerHeight : null);
-   if(chatExpanded)requestAnimationFrame(()=>{const pane=chatRef.current;pane?.closest('[role="dialog"]')?.scrollTo({top:pane.offsetTop,behavior:'auto'});});
   };
   resize();
   viewport?.addEventListener('resize',resize);
   window.addEventListener('resize',resize);
   return()=>{viewport?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);};
- },[chatExpanded]);
+ },[]);
+ useEffect(()=>{
+  if(!chatExpanded)return;
+  const frame=requestAnimationFrame(()=>{const pane=chatRef.current;pane?.closest('[role="dialog"]')?.scrollTo({top:pane.offsetTop,behavior:'auto'});});
+  return()=>cancelAnimationFrame(frame);
+ },[chatExpanded,mobileChatHeight]);
  const [attendanceRequested,setAttendanceRequested]=useState<string|null>(null);
  const [suggesting, setSuggesting] = useState(false);
  const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
