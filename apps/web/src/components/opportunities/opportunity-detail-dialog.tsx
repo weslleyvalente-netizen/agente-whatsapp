@@ -50,6 +50,18 @@ export function OpportunityDetailDialog({ opportunity, onClose, onChanged }: { o
  const [chatOpen, setChatOpen] = useState(true);
  const [chatExpanded,setChatExpanded]=useState(false);
  const chatRef=useRef<HTMLElement|null>(null);
+ const [mobileChatHeight,setMobileChatHeight]=useState<number|null>(null);
+ useEffect(()=>{
+  const viewport=window.visualViewport;
+  const resize=()=>{
+   setMobileChatHeight(window.innerWidth<768 ? viewport?.height??window.innerHeight : null);
+   if(chatExpanded)requestAnimationFrame(()=>{const pane=chatRef.current;pane?.closest('[role="dialog"]')?.scrollTo({top:pane.offsetTop,behavior:'auto'});});
+  };
+  resize();
+  viewport?.addEventListener('resize',resize);
+  window.addEventListener('resize',resize);
+  return()=>{viewport?.removeEventListener('resize',resize);window.removeEventListener('resize',resize);};
+ },[chatExpanded]);
  const [attendanceRequested,setAttendanceRequested]=useState<string|null>(null);
  const [suggesting, setSuggesting] = useState(false);
  const [draft, setDraft] = useState<{ id: number; text: string } | null>(null);
@@ -150,7 +162,7 @@ export function OpportunityDetailDialog({ opportunity, onClose, onChanged }: { o
      <details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">Histórico</summary>{details?.events.length ? details.events.map(e => <div key={e.id} className="mb-4 border-l-2 pl-3"><p className="text-sm font-medium">{eventLabels[e.event_type] ?? "Atualização"}</p><p className="whitespace-pre-wrap text-sm">{displayText(e.evidence)}</p><p className="text-xs text-muted-foreground">{new Date(e.created_at).toLocaleString("pt-BR")}</p></div>) : <p className="text-sm text-muted-foreground">Sem eventos registrados.</p>}</details><details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">Atribuição do lead</summary><AssignmentHistory contactId={o.contact_id} /></details>{details?.ad_origin?.touches.length ? <details className="rounded-lg border p-3"><summary className="cursor-pointer font-medium">Anúncio de origem ({details.ad_origin.total_touches})</summary><AdOriginList touches={details.ad_origin.touches} attributedId={details.ad_origin.attributed_touch_id} attribution={details.ad_origin.attribution} firstTouchId={details.ad_origin.first_touch_id} totalTouches={details.ad_origin.total_touches} /></details> : null}</div>
     </div>
     {attendancePilot && details && !details.conversation && attendanceControls}
-    {workspaceEnabled && details?.conversation && (chatOpen ? <aside ref={chatRef} className={`sticky top-0 flex h-[82dvh] min-w-0 flex-col overflow-hidden rounded-lg border bg-background ${chatExpanded?'h-[92dvh] max-md:h-dvh':'max-md:h-[90dvh]'}`}><div className="flex shrink-0 justify-end border-b px-2 py-1"><Button variant="ghost" className="min-h-10" onClick={()=>{setChatExpanded(v=>!v);requestAnimationFrame(()=>{const pane=chatRef.current;pane?.closest('[role="dialog"]')?.scrollTo({top:chatExpanded?0:pane.offsetTop,behavior:'auto'});})}}>{chatExpanded?'Voltar ao negócio':'Ampliar conversa'}</Button></div><div className="min-h-0 flex-1"><ChatPanel onResolveRequested={attendancePilot?()=>setAttendanceRequested('choose'):undefined} composerActions={attendanceControls} compact draft={draft} key={details.conversation.id} conversationId={details.conversation.id} onClose={() => {if(chatExpanded)setChatExpanded(false);else setChatOpen(false)}} onConversationChanged={() => { load(); onChanged(); }}/></div></aside> : <Button variant="outline" onClick={() => setChatOpen(true)}>Mostrar conversa</Button>)}
+    {workspaceEnabled && details?.conversation && (chatOpen ? <aside ref={chatRef} style={mobileChatHeight?{height:chatExpanded?mobileChatHeight:mobileChatHeight*0.9}:undefined} className={`sticky top-0 flex h-[82dvh] min-w-0 flex-col overflow-hidden rounded-lg border bg-background ${chatExpanded?'h-[92dvh] max-md:h-dvh':'max-md:h-[90dvh]'}`}><div className="flex shrink-0 justify-end border-b px-2 py-1"><Button variant="ghost" className="min-h-10" onClick={()=>{setChatExpanded(v=>!v);requestAnimationFrame(()=>{const pane=chatRef.current;pane?.closest('[role="dialog"]')?.scrollTo({top:chatExpanded?0:pane.offsetTop,behavior:'auto'});})}}>{chatExpanded?'Voltar ao negócio':'Ampliar conversa'}</Button></div><div className="min-h-0 flex-1"><ChatPanel onResolveRequested={attendancePilot?()=>setAttendanceRequested('choose'):undefined} composerActions={attendanceControls} compact draft={draft} key={details.conversation.id} conversationId={details.conversation.id} onClose={() => {if(chatExpanded)setChatExpanded(false);else setChatOpen(false)}} onConversationChanged={() => { load(); onChanged(); }}/></div></aside> : <Button variant="outline" onClick={() => setChatOpen(true)}>Mostrar conversa</Button>)}
     </div>
    </DialogContent>
   </Dialog>
