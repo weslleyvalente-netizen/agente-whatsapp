@@ -25,6 +25,7 @@ import type { Message } from "@aula-agente/shared";
 
 interface ChatPanelProps {
   composerActions?: ReactNode;
+  onDraftChange?:(text:string)=>void;
   onResolveRequested?:()=>void;
   conversationId: string;
   compact?: boolean;
@@ -34,10 +35,11 @@ interface ChatPanelProps {
   draft?: { id: number; text: string } | null;
 }
 
-export function ChatPanel({ conversationId, onClose, onConversationChanged, compact = false, draft = null, composerActions, onResolveRequested }: ChatPanelProps) {
+export function ChatPanel({ conversationId, onClose, onConversationChanged, compact = false, draft = null, composerActions, onResolveRequested, onDraftChange }: ChatPanelProps) {
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
+  useEffect(()=>{onDraftChange?.(input)},[input,onDraftChange]);
   // O campo é de uma linha só: quebras viram espaço para o texto não colar.
   useEffect(() => { if (draft) setInput(draft.text.replace(/\s*\n+\s*/g, " ").trim()); }, [draft?.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const [sending, setSending] = useState(false);

@@ -17,14 +17,14 @@ it('mostra os três grupos sem drag e preserva carteira fora das colunas', () =>
 });
 it('ações no ponto de resposta distinguem declaração de envio e etapa comercial', () => {
  const html = renderToStaticMarkup(<AttendanceActionBarView stage="compatible_letter_search" busy={false} onAction={()=>{}} onCloseDeal={()=>{}} />);
- expect(html).toContain('Enviei opções'); expect(html).toContain('Agendar retorno'); expect(html).toContain('Busca de carta compatível'); expect(html).toContain('Concluir atendimento'); expect(html).not.toContain('absolute bottom-full'); expect(html).not.toContain('Mensagem enviada com sucesso');
+ expect(html).toContain('Enviei opções'); expect(html).toContain('Agendar retorno'); expect(html).toContain('Busca de carta compatível'); expect(html).toContain('Registrar atendimento'); expect(html).not.toContain('absolute bottom-full'); expect(html).not.toContain('Mensagem enviada com sucesso');
 });
 it('resultados aparecem como botões por modalidade, com esperas sem avanço',()=>{
  const html=renderToStaticMarkup(<AttendanceOutcomeChoicesView operation="financing" busy={false} onAction={()=>{}} onCloseDeal={()=>{}}/>);
- for(const label of ['Solicitei documentos','Enviei para análise bancária','Aguardando cliente','Aguardando banco','Continuar depois','Venda concluída','Não vai seguir'])expect(html).toContain(label);
+ for(const label of ['Defini o perfil','Aguardando cliente','Continuar depois','Outros resultados'])expect(html).toContain(label);
  expect(html).not.toContain('<summary');
  const consortium=renderToStaticMarkup(<AttendanceOutcomeChoicesView operation="consortium" busy={false} onAction={()=>{}} onCloseDeal={()=>{}}/>);
- expect(consortium).toContain('Enviei simulação');expect(consortium).not.toContain('Aguardando banco');
+ expect(consortium).toContain('Defini o perfil');expect(consortium).not.toContain('Aguardando banco');
 });
 it('passivo antigo continua acessível sem esconder mensagens recentes na mesma coluna',()=>{
  const messages=(since:string)=>[{conversation_id:'v',had_human_reply:true,pending_handoff_at:null,waiting_since:since,unanswered_contents:['Qual a entrada?']}];
