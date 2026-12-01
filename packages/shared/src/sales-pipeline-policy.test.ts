@@ -59,6 +59,21 @@ it('keeps an evidenced contemplated letter proposal when handing off',()=>{
  expect(decide({customerText:'Ok',operation:'contemplated_letter',qualification:{credit_amount:10000},agentText:'A carta custa R$ 10.000,00.',humanHandoff:true,humanHandoffMotive:'proposta_pronta'})).toMatchObject({stage:'proposal_sent'});
 });
 const adClick="[Cliente veio de um anúncio: Consórcio Yamaha — Fazer 250]\nComo funciona o consórcio da Yamaha Fazer FZ25?";
+it('prioriza o interesse específico em carta contemplada sobre o tipo genérico consórcio no encaminhamento',()=>{
+ expect(decide({customerText:'15 mil e a parcela de 500 até 550',customerHistory:['[Cliente veio de um anúncio: Consórcio ou carta contemplada]\nQuais cartas contempladas vocês têm hoje?','De 45 a 50','A carta de 45 eu preciso da entrada de quantos tem uma base'],qualification:{attendance_type:'consortium',product_interest:'Carta contemplada - carro',credit_amount:50000,down_payment_amount:15000,target_installment_amount:525}})).toMatchObject({operation:'contemplated_letter',stage:'qualification',explicitOperation:false});
+});
+it.each(['Quais cartas contempladas vocês têm hoje?','Quero uma carta de crédito contemplada'])('reconhece pedido explícito: %s',customerText=>{
+ expect(decide({customerText,qualification:{attendance_type:'consortium'}})).toMatchObject({operation:'contemplated_letter',explicitOperation:true});
+});
+it('pedido real do histórico prevalece sobre tipo genérico e cadastro desatualizado',()=>{
+ expect(decide({customerText:'500 por mês',customerHistory:['Quero cartas contempladas'],qualification:{attendance_type:'consortium'}})).toMatchObject({operation:'contemplated_letter',explicitOperation:false});
+ expect(decide({customerText:'500 por mês',customerHistory:['Quero financiamento'],qualification:{attendance_type:'consortium',product_interest:'Carta contemplada - carro'}})).toMatchObject({operation:'financing'});
+});
+it('preserva modalidade definida e não escolhe carta recusada ou ambígua',()=>{
+ expect(decide({customerText:'Ok',operation:'consortium',qualification:{attendance_type:'consortium',product_interest:'Carta contemplada - carro'}})).toMatchObject({operation:'consortium',explicitOperation:false});
+ expect(decide({customerText:'Não quero cartas contempladas',qualification:{attendance_type:'consortium',product_interest:'Carta contemplada - carro'}})).toBeNull();
+ expect(decide({customerText:'Consórcio ou cartas contempladas',qualification:null})).toBeNull();
+});
 it("clique de anúncio sozinho não cria nem avança negócio",()=>{
  expect(decide({customerText:adClick,qualification:null})).toBeNull();
 });

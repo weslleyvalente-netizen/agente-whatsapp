@@ -13,6 +13,17 @@ it('checks the real pending handoff before routing a qualified acknowledgment',a
  expect(rpc).toHaveBeenCalledWith('sync_sales_pipeline',expect.objectContaining({p_stage:'awaiting_simulation'}));
 });
 
+it('encaminhamento com carta qualificada não é corrigido para consórcio genérico',async()=>{
+ vi.mocked(getQualificationByConversationId).mockResolvedValueOnce({attendance_type:'consortium',product_interest:'Carta contemplada - carro',credit_amount:50000,down_payment_amount:15000,target_installment_amount:525} as any);
+ const rpc=vi.fn().mockResolvedValue({data:'opp',error:null});
+ const history=['15 mil e a parcela de 500 até 550','De 45 a 50','[Cliente veio de um anúncio: Consórcio ou carta contemplada]\nQuais cartas contempladas vocês têm hoje?'].map((content,i)=>({id:String(i),organization_id:'org',content}));
+ const db={rpc,from:(table:string)=>{
+  const q:any={select:()=>q,eq:()=>q,is:()=>q,order:()=>q,limit:()=>q,single:()=>Promise.resolve({data:{contact_id:'contact'},error:null}),maybeSingle:()=>Promise.resolve({data:null,error:null}),then:(resolve:any)=>resolve({data:table==='messages'?history:table==='opportunities'?[{operation:'vehicle_sale',operation_is_default:true}]:[],error:null})};return q;
+ }};
+ await syncSalesPipeline(db as any,'org','conversation');
+ expect(rpc).toHaveBeenCalledWith('sync_sales_pipeline',expect.objectContaining({p_operation:'contemplated_letter',p_stage:'qualification',p_default_correction:true,p_explicit_operation:false}));
+});
+
 it('uses contact history to create a missing card',async()=>{
  vi.mocked(getQualificationByConversationId).mockResolvedValueOnce(null);
  const rpc=vi.fn().mockResolvedValue({data:'opp',error:null});
