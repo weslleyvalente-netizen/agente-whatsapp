@@ -3,6 +3,7 @@ export interface PipelineInput {customerText:string;customerHistory?:string[];qu
 /** Click-to-WhatsApp ads prepend this marker; the text after it is pre-filled by the ad, not typed interest. */
 export const isAdClickMessage=(text:string|null|undefined)=>(text??"").startsWith("[Cliente veio de um anúncio:");
 const normalize=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
+const contemplatedLetter = /\bcartas?\s+(?:de\s+credito\s+)?contempladas?\b/;
 export function decideSalesPipeline(rawInput:PipelineInput):{operation:Operation;stage:string;explicitOperation:boolean}|null{
  // An ad click alone is a hint, never evidence of interest: wait for a real customer message.
  if(isAdClickMessage(rawInput.customerText))return null;
@@ -11,12 +12,12 @@ export function decideSalesPipeline(rawInput:PipelineInput):{operation:Operation
  // Do not turn arbitrary words beginning with consorcio into product intent.
  const customer=normalize(input.customerText).replace(/\b(tenho interesse em|quero|gostaria de)\s+consorcio([a-z]{1,6})\b/g,(text,prefix:string,suffix:string)=>/([a-z])\1/.test(suffix)?`${prefix} consorcio`:text);const q=input.qualification??{};
  if(/nao (?:tenho|quero)(?: mais)? interesse|\bdesisti\b|ja comprei/.test(customer))return null;
- const positive=customer.replace(/\b(?:nao|nem)\s+(?:(?:quero|e|tenho interesse(?: em)?|gostaria de|preciso de)\s+)?(?:o |um |de |mais )?(?:financiamento|financiar|consorcio|libera\s*cred|carta contemplada|bike|bicicleta|a vista)\b/g," ");
+ const positive=customer.replace(/\b(?:nao|nem)\s+(?:(?:quero|e|tenho interesse(?: em)?|gostaria de|preciso de)\s+)?(?:o |um |de |mais )?(?:financiamento|financiar|consorcio|libera\s*cred|cartas?\s+(?:de\s+credito\s+)?contempladas?|bike|bicicleta|a vista)\b/g," ");
  const signals:[Operation,boolean][]=[
   ["consortium",/\bconsorcio\b/.test(positive)],
   ["financing",/\bfinanciamento\b|\bfinanciar\b/.test(positive)],
   ["libera_cred",/libera\s*cred/.test(positive)],
-  ["contemplated_letter",/carta contemplada/.test(positive)],
+  ["contemplated_letter",contemplatedLetter.test(positive)],
   ["vehicle_sale",/\ba vista\b|\bbike\b|\bbicicleta\b|\bmoto(?:cicleta)?\s+eletrica\b/.test(positive)],
  ];
  const explicit=signals.filter(([,hit])=>hit).map(([op])=>op);
@@ -24,16 +25,20 @@ export function decideSalesPipeline(rawInput:PipelineInput):{operation:Operation
  const attendance:Partial<Record<string,Operation>>={consortium:"consortium",financing:"financing",cash:"vehicle_sale"};
  let historicalOperation:Operation|undefined;
  // Read customer evidence newest first; never infer intent from the AI's offers.
- if(!explicit.length && !input.operation && !attendance[String(q.attendance_type)]) {
+ if(!explicit.length && !input.operation) {
   for(const text of [...(input.customerHistory??[])].reverse()) {
    const normalized=normalize(text);
    if(/nao (?:tenho|quero)(?: mais)? interesse|\bdesisti\b|ja comprei|\bnao\s+(?:quero|tenho interesse)/.test(normalized))return null;
    const historical=decideSalesPipeline({customerText:text,qualification:null});
    if(historical){historicalOperation=historical.operation;break;}
-   if(/consorcio|financiamento|financiar|libera\s*cred|carta contemplada|\bbike\b|\bbicicleta\b|moto\s+eletrica/.test(normalized))return null;
+   if(/consorcio|financiamento|financiar|libera\s*cred|\bbike\b|\bbicicleta\b|moto\s+eletrica/.test(normalized)||contemplatedLetter.test(normalized))return null;
   }
  }
- const operation=explicit[0]??input.operation??attendance[String(q.attendance_type)]??historicalOperation;
+ // A specific qualified product refines the generic consortium attendance type.
+ // Existing business choices remain authoritative unless the current message is explicit.
+ const qualifiedInterest=typeof q.product_interest==='string'?decideSalesPipeline({customerText:q.product_interest,qualification:null}):null;
+ const qualifiedLetter=qualifiedInterest?.operation==='contemplated_letter'?'contemplated_letter':undefined;
+ const operation=explicit[0]??input.operation??historicalOperation??qualifiedLetter??attendance[String(q.attendance_type)];
  if(!operation)return null;
  let stage="interest_received";
  const interested=!!(q.product_model||q.product_interest);
