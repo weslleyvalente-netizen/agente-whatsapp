@@ -5,6 +5,14 @@ import { OPPORTUNITY_LIST_COLUMNS } from './opportunities.js';
 import { listIgnoredContacts } from './ignored-contacts.js';
 
 export type AttendanceSalesRow = Opportunity & AttendanceWorkRow & { wa_contacts: { name: string | null; phone: string } | null };
+export async function getSalesAttendanceCompletionReceipt(db:SupabaseClient,organizationId:string,opportunityId:string,requestId:string):Promise<{actor_id:string;completion_result:string|null;return_at:string}|null>{
+ const {data,error}=await db.from('sales_attendance_actions').select('actor_id,completion_result,return_at').eq('organization_id',organizationId).eq('opportunity_id',opportunityId).eq('request_id',requestId).maybeSingle();
+ if(error)throw error;return data;
+}
+export async function completeSalesAttendance(db:SupabaseClient,input:{organizationId:string;opportunityId:string;actorId:string;requestId:string;result:string;returnAt:string}):Promise<Opportunity>{
+ const {data,error}=await db.rpc('complete_sales_attendance',{p_org:input.organizationId,p_opportunity:input.opportunityId,p_actor:input.actorId,p_request:input.requestId,p_result:input.result,p_return_at:input.returnAt});
+ if(error)throw error;return data as Opportunity;
+}
 export async function recordAttendanceSalesAction(db: SupabaseClient, input: { organizationId: string; opportunityId: string; actorId: string; requestId: string; action: AttendanceSalesAction; returnAt: string }): Promise<Opportunity> {
  const { data, error } = await db.rpc('record_sales_attendance_action', { p_org: input.organizationId, p_opportunity: input.opportunityId, p_actor: input.actorId, p_request: input.requestId, p_action: input.action, p_return_at: input.returnAt });
  if (error) throw error;

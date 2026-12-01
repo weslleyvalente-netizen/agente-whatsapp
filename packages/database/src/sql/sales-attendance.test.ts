@@ -24,6 +24,33 @@ beforeEach(async () => {
  conversation = (await q('insert into conversations(organization_id,contact_id) values($1,$2) returning id', [org, contact]))[0].id;
 });
 afterEach(async () => { await db?.close(); });
+it('conclusão exige resultado, agenda espera sem avançar e não duplica no retry',async()=>{
+ await db.exec(readFileSync(new URL('../../../../supabase/migrations/20261201122729_complete_sales_attendance.sql',import.meta.url),'utf8'));
+ const complete=(result:string|null,id=request)=>q('select complete_sales_attendance($1,$2,$3,$4,$5,$6)',[org,opp,actor,id,result,'2099-11-30T11:00:00Z']);
+ await expect(complete(null)).rejects.toThrow();
+ await complete('waiting_customer'); await complete('waiting_customer');
+ expect((await q('select stage,waiting_on,next_action_due_date::text from opportunities where id=$1',[opp]))[0]).toMatchObject({stage:'interest_received',waiting_on:'customer',next_action_due_date:'2099-11-30'});
+ expect((await q('select completion_result from sales_attendance_actions'))).toEqual([{completion_result:'waiting_customer'}]);
+ await expect(complete('continue_later')).rejects.toThrow(/reutilizada/i);
+ await complete('proposal_sent',await uuid(db));
+ expect((await q('select stage from opportunities where id=$1',[opp]))[0].stage).toBe('proposal_sent');
+});
+it('conclusão mantém permissões e impede espera bancária em consórcio',async()=>{
+ await db.exec(readFileSync(new URL('../../../../supabase/migrations/20261201122729_complete_sales_attendance.sql',import.meta.url),'utf8'));
+ const other=await uuid(db);await q('insert into auth.users values($1)',[other]);await q('insert into organization_members(organization_id,user_id) values($1,$2)',[org,other]);
+ await expect(q('select complete_sales_attendance($1,$2,$3,$4,$5,$6)',[org,opp,other,request,'continue_later','2099-11-30T11:00:00Z'])).rejects.toThrow(/responsável/i);
+ await q("update opportunities set operation='consortium' where id=$1",[opp]);
+ await expect(q('select complete_sales_attendance($1,$2,$3,$4,$5,$6)',[org,opp,actor,request,'waiting_bank','2099-11-30T11:00:00Z'])).rejects.toThrow(/banc/i);
+ expect(await q('select * from sales_attendance_actions')).toHaveLength(0);
+});
+it('conclusão reverte tudo se o registro do resultado falhar e restringe a RPC ao backend',async()=>{
+ await db.exec(readFileSync(new URL('../../../../supabase/migrations/20261201122729_complete_sales_attendance.sql',import.meta.url),'utf8'));
+ expect((await q("select has_function_privilege('anon','complete_sales_attendance(uuid,uuid,uuid,uuid,text,timestamptz)','EXECUTE') as anon,has_column_privilege('service_role','sales_attendance_actions','completion_result','UPDATE') as backend"))[0]).toEqual({anon:false,backend:true});
+ await db.exec("alter table opportunity_events add constraint reject_completion check (not new_value ? 'completion_result')");
+ await expect(q('select complete_sales_attendance($1,$2,$3,$4,$5,$6)',[org,opp,actor,request,'waiting_customer','2099-11-30T11:00:00Z'])).rejects.toThrow();
+ expect(await q('select * from sales_attendance_actions')).toHaveLength(0);
+ expect((await q('select next_action_due_date from opportunities where id=$1',[opp]))[0].next_action_due_date).toBeNull();
+});
 it('proposta + retorno + auditoria são atômicos; retry não duplica nem altera o retorno', async () => {
  await act(); await act();
  expect((await q('select stage,next_action_due_date::text,waiting_on from opportunities where id=$1', [opp]))[0]).toMatchObject({ stage: 'proposal_sent', next_action_due_date: '2099-11-30', waiting_on: 'customer' });

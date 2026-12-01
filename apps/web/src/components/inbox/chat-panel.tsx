@@ -25,6 +25,7 @@ import type { Message } from "@aula-agente/shared";
 
 interface ChatPanelProps {
   composerActions?: ReactNode;
+  onResolveRequested?:()=>void;
   conversationId: string;
   compact?: boolean;
   onClose?: () => void;
@@ -33,7 +34,7 @@ interface ChatPanelProps {
   draft?: { id: number; text: string } | null;
 }
 
-export function ChatPanel({ conversationId, onClose, onConversationChanged, compact = false, draft = null, composerActions }: ChatPanelProps) {
+export function ChatPanel({ conversationId, onClose, onConversationChanged, compact = false, draft = null, composerActions, onResolveRequested }: ChatPanelProps) {
   const router = useRouter();
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState("");
@@ -125,6 +126,7 @@ export function ChatPanel({ conversationId, onClose, onConversationChanged, comp
   });
 
   const handleStatusChange = async (status: string) => {
+    if(onResolveRequested && ["resolved","closed"].includes(status)){onResolveRequested();return;}
     const supabase = createClient();
     await supabase
       .from("conversations")
