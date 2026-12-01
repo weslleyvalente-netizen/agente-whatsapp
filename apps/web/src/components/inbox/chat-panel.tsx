@@ -372,8 +372,9 @@ export function ChatPanel({ conversationId, onClose, onConversationChanged, comp
         <div className={waLayout ? cn("shrink-0 border-t", WA_THEME.header, WA_THEME.divider) : "shrink-0 border-t"}>
           {composerActions}
           {conversation && !conversation.is_human_takeover && !conversation.wa_contacts?.ai_disabled && (
-            <div className="border-b bg-destructive/10 px-3 py-2 md:px-4 text-xs text-destructive">
-              O agente está atendendo. Enviar uma mensagem atribui a conversa a você e pausa o agente e as automações.
+            <div title="Enviar uma mensagem atribui a conversa a você e pausa o agente e as automações." className="border-b bg-destructive/10 px-3 py-2 md:px-4 text-xs text-destructive">
+              <span className="md:hidden">Ao enviar, você assume e pausa a IA e as automações.</span>
+              <span className="hidden md:inline">O agente está atendendo. Enviar uma mensagem atribui a conversa a você e pausa o agente e as automações.</span>
             </div>
           )}
           {waLayout ? (
