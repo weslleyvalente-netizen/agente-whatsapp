@@ -21,12 +21,12 @@ export function AttendanceActionBarView({ operation='contemplated_letter', stage
  const primary=primaryAttendanceAction(operation,stage),actions=attendanceActionsFor(operation);
  return <section aria-label="Ações comerciais" className="min-w-0 border-b bg-background px-3 py-2">
   <Button variant="outline" className="min-h-11 w-full md:hidden" disabled={busy} onClick={onComplete}>Concluir atendimento</Button>
-  <p className="mb-2 hidden text-xs text-muted-foreground md:block">{OPERATION_LABELS[operation]} · <strong className="text-foreground">{FUNNEL_STAGE_LABELS[stage]??stage}</strong></p>
+  <p className="hidden">{OPERATION_LABELS[operation]} · <strong className="text-foreground">{FUNNEL_STAGE_LABELS[stage]??stage}</strong></p>
   <div className="hidden min-w-0 grid-cols-2 gap-2 md:grid">
    <Button className="h-auto min-h-11 w-full whitespace-normal px-3 py-2" disabled={busy} onClick={()=>primary==='won'?onCloseDeal('won'):onAction(primary)}>{primary==='won'?'Registrar venda':actions.find(a=>a.id===primary)?.label??ATTENDANCE_ACTIONS[primary]?.label}</Button>
    <Button variant="outline" className="h-auto min-h-11 w-full whitespace-normal px-3 py-2" disabled={busy} onClick={onComplete}>Concluir atendimento</Button>
   </div>
-  {primary!=='schedule'&&<Button variant="ghost" className="mt-1 hidden min-h-10 w-full whitespace-normal md:inline-flex" disabled={busy} onClick={()=>onAction('continue_later')}>Agendar retorno</Button>}
+  {primary!=='schedule'&&<Button variant="ghost" className="mt-1 hidden min-h-10 w-full whitespace-normal" disabled={busy} onClick={()=>onAction('continue_later')}>Agendar retorno</Button>}
  </section>;
 }
 export function AttendanceSalesActions({ opportunity, onChanged, onCloseDeal, requestedAction, onRequestHandled }: { opportunity: Opportunity; onChanged: () => void; onCloseDeal: (outcome:'won'|'lost')=>void;requestedAction?:string|null;onRequestHandled?:()=>void }) {
