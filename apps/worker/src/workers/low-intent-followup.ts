@@ -2,6 +2,7 @@ import { hasFrozenContact, getStaleWaitingConversations, getConversationById, ge
 import { decideLowIntentCadence, isWithinBusinessHours, toISODateInTimeZone, DEFAULT_TASK_FOLLOWUP_CONFIG, validateClosingSettings, type Organization, type Message } from "@aula-agente/shared";
 import { getSendMessageQueue, getRedisConnection } from "@aula-agente/queue";
 import { acquireConversationLock, releaseConversationLock } from "../lib/lock.js";
+import { ensureFinalCallTask } from "../lib/final-call-task.js";
 
 async function readAll(query: () => any): Promise<any[]> {
  const rows: any[] = [];
@@ -26,7 +27,7 @@ export async function runLowIntentFollowup(db: ReturnType<typeof getAdminClient>
   if(await hasFrozenContact(db,org.id,c.contact_id,true)) return true;
   const [handoff,task,latest,lastContact,opportunities]=await Promise.all([
    getOpenHandoffEvent(db,conversationId), getOpenTaskByConversation(db,org.id,conversationId), getRecentMessages(db,conversationId,1), getLastContactMessage(db,conversationId),
-   readAll(()=>db.from("opportunities").select("status,stage,waiting_on,sale_amount,credit_amount").eq("organization_id",org.id).eq("contact_id",c.contact_id).order("id")),
+   readAll(()=>db.from("opportunities").select("id,status,stage,waiting_on,sale_amount,credit_amount").eq("organization_id",org.id).eq("contact_id",c.contact_id).order("id")),
   ]);
   const openOpportunities = opportunities.filter(o => o.status === "open");
   if (opportunities.length && !openOpportunities.length) return true;
@@ -53,7 +54,8 @@ export async function runLowIntentFollowup(db: ReturnType<typeof getAdminClient>
     return 1
   `, 2, `low-intent:interval:${c.evolution_instance_id}`, `low-intent:daily:${c.evolution_instance_id}:${toISODateInTimeZone(now)}`, interval * 1000, dailyLimit);
   if (Number(reserved) !== 1) return true;
-  const message=await createMessage(db,{conversation_id:c.id,organization_id:org.id,evolution_message_id:null,role:"agent",content:stage===3?closing.message:TEXTS[stage],media_url:null,media_type:null,metadata:{low_intent_followup:{anchor,stage}}});
+  if (stage === 3) await ensureFinalCallTask(db, { organizationId: org.id, conversationId: c.id, opportunityId: openOpportunities[0]?.id ?? null, now });
+  const message=await createMessage(db,{conversation_id:c.id,organization_id:org.id,evolution_message_id:null,role:"agent",content:stage===3?closing.message:TEXTS[stage],media_url:null,media_type:null,metadata:{low_intent_followup:{anchor,stage},...(stage===3?{final_call_required:true}:{})}});
   // Reserve the attempt before enqueueing; a timeout/crash never sends a second
   // copy. Ambiguous attempts stay pending and are not automatically retried.
   await getSendMessageQueue().add("send-message",{conversationId:c.id,messageId:message.id,instanceId:c.evolution_instance_id,phone:c.wa_contacts.phone,content:message.content ?? TEXTS[stage],organizationId:org.id},{attempts:1,jobId:`low-intent-${message.id}`});

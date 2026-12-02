@@ -33,6 +33,9 @@ export interface MessageMetadata {
   task_id?: string;
   audio_transcribed_at?: string;
   low_intent_followup?: { anchor: string; stage: 1 | 2 | 3; confirmed_at?: string };
+  no_reply_closure?: { anchor?: string; followup_days?: number; opportunity_id?: string | null; queued_at?: string };
+  // Só a despedida nova protegida pela ligação final do vendedor bloqueia o encerramento automático.
+  final_call_required?: boolean;
   scheduled_ad_closure?: { batch_id:string; attempted_at?:string; cancelled_at?:string; confirmed_at?:string };
   // Varredura de cliente sem resposta: o webhook encaminhou à IA / o pipeline da IA terminou de tratar (ISO).
   ai_routed_at?: string;

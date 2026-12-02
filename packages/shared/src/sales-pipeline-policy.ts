@@ -1,13 +1,28 @@
 import type {Operation} from "./types/opportunity.js";
 export interface PipelineInput {customerText:string;customerHistory?:string[];qualification:Record<string,unknown>|null;operation?:Operation;agentText?:string;humanHandoff?:boolean;humanHandoffMotive?:string|null;}
-/** Click-to-WhatsApp ads prepend this marker; the text after it is pre-filled by the ad, not typed interest. */
+/** Click-to-WhatsApp ads prepend this marker; only the message body after the header is customer intent. */
 export const isAdClickMessage=(text:string|null|undefined)=>(text??"").startsWith("[Cliente veio de um anúncio:");
+function adCampaignTitle(text:string|null|undefined):string {
+ const value=text??"";
+ const prefix="[Cliente veio de um anúncio:";
+ if(!value.startsWith(prefix))return "";
+ const end=value.indexOf("]",prefix.length);
+ return end<0?"":value.slice(prefix.length,end).trim().replace(/\s+/g," ");
+}
+function customerTextFromAd(text:string):string {
+ if(!isAdClickMessage(text))return text;
+ const end=text.indexOf("]", "[Cliente veio de um anúncio:".length);
+ return end<0?"":text.slice(end+1).trim();
+}
 const normalize=(s:string)=>s.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 const contemplatedLetter = /\bcartas?\s+(?:de\s+credito\s+)?contempladas?\b/;
 export function decideSalesPipeline(rawInput:PipelineInput):{operation:Operation;stage:string;explicitOperation:boolean}|null{
- // An ad click alone is a hint, never evidence of interest: wait for a real customer message.
- if(isAdClickMessage(rawInput.customerText))return null;
- const input={...rawInput,customerHistory:(rawInput.customerHistory??[]).filter(t=>!isAdClickMessage(t))};
+ // A campaign-originated inbound is a lead when its campaign identifies a product, even if the prefill is generic.
+ const customerText=customerTextFromAd(rawInput.customerText);
+ const campaignTitle=adCampaignTitle(rawInput.customerText);
+ const campaignOperation=campaignTitle?decideSalesPipeline({customerText:campaignTitle,qualification:null})?.operation:undefined;
+ if(!customerText&&!campaignOperation)return null;
+ const input={...rawInput,customerText:customerText||campaignTitle,operation:rawInput.operation??campaignOperation,customerHistory:(rawInput.customerHistory??[]).filter(text=>!isAdClickMessage(text))};
  // Repair only short repeated-letter noise after an explicit interest phrase.
  // Do not turn arbitrary words beginning with consorcio into product intent.
  const customer=normalize(input.customerText).replace(/\b(tenho interesse em|quero|gostaria de)\s+consorcio([a-z]{1,6})\b/g,(text,prefix:string,suffix:string)=>/([a-z])\1/.test(suffix)?`${prefix} consorcio`:text);const q=input.qualification??{};
