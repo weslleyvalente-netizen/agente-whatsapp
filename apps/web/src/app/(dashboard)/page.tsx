@@ -14,6 +14,7 @@ import { TaskDetailPanel } from "@/components/tasks/task-detail-panel";
 import { loadNeedsReply } from "@/lib/needs-reply-loader";
 import { NeedsReplyPanel, type NeedsReplyData } from "@/components/dashboard/needs-reply-panel";
 import { ProposalMetricsCard } from "@/components/dashboard/proposal-metrics-card";
+import { ClosedSalesCard } from "@/components/dashboard/closed-sales-card";
 import type { TaskWithRelations } from "@/components/tasks/task-card";
 
 interface UrgentConversation {
@@ -364,6 +365,7 @@ export default function HomePage() {
       </Card>
 
       {currentOrg?.settings.commitments_enabled === true && <ProposalMetricsCard organizationId={currentOrg.id} />}
+      {currentOrg && <ClosedSalesCard organizationId={currentOrg.id} />}
 
       {needsReply ? (
         <NeedsReplyPanel data={needsReply} />
