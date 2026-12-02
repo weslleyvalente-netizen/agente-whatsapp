@@ -40,6 +40,7 @@ export interface AttendanceMessageState {
  latest_human_reply_at?: string | null;
  latest_customer_content?: string | null;
  latest_customer_at?: string | null;
+ latest_failed_human_at?: string | null;
  pending_handoff_at: string | null;
  waiting_since: string | null;
  unanswered_contents: Array<string | null>;
@@ -77,6 +78,8 @@ export function classifyAttendanceWork(row: AttendanceWorkRow, now: string): { g
  const declined = (m: AttendanceMessageState) => refused(m) && !(row.action_at && m.latest_customer_at && row.action_at > m.latest_customer_at);
  const currentMessages=row.messages.filter(m=>!m.conversation_status||['open','waiting'].includes(m.conversation_status));
  const activeMessages = currentMessages.filter(m=>!declined(m));
+ const failedSend = activeMessages.filter(m=>m.latest_failed_human_at).sort((a,b)=>a.latest_failed_human_at!.localeCompare(b.latest_failed_human_at!))[0];
+ if (failedSend) return { group: 'reply', reason: 'Mensagem não enviada · revisar e tentar novamente', since: failedSend.latest_failed_human_at! };
  const latestClosed=row.messages.filter(m=>!!m.conversation_status&&!['open','waiting'].includes(m.conversation_status)).sort((a,b)=>Date.parse(b.latest_customer_at??b.latest_human_reply_at??row.created_at)-Date.parse(a.latest_customer_at??a.latest_human_reply_at??row.created_at))[0];
  if (currentMessages.length && !activeMessages.length || !currentMessages.length && latestClosed && declined(latestClosed)) return { ...none, reason:'Revisar encerramento ou adiamento na carteira' };
  const waiting = activeMessages.filter(m => !refused(m) && m.waiting_since && (m.had_human_reply || m.pending_handoff_at) && (!m.had_human_reply || m.unanswered_truncated || needsAttendanceReply(m.unanswered_contents)))

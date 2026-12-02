@@ -6,23 +6,23 @@ import { User } from 'lucide-react';
 export type AttendanceBoardRow = AttendanceWorkRow & { owner_name?:string|null;wa_contacts?: { name:string|null;phone:string }|null };
 export function AttendanceSalesBoardView<T extends AttendanceBoardRow>({ rows, now, onOpen }: { rows:T[];now:string;onOpen:(row:T)=>void }) {
  const work=useMemo(()=>buildAttendanceWork(rows,now),[rows,now]);
- const [activeGroup,setActiveGroup]=useState<keyof typeof ATTENDANCE_WORK_LABELS>('reply');
+ const [selectedGroup,setSelectedGroup]=useState<keyof typeof ATTENDANCE_WORK_LABELS|null>(null);
+ const activeGroup=selectedGroup??(work.some(item=>item.group==='reply')?'reply':work.some(item=>item.group==='new')?'new':'followup');
  const actionable=new Set(work.map(c=>c.row.contact_id));
  const later=rows.filter(r=>!actionable.has(r.contact_id));
  const unowned=rows.filter(r=>!r.owner_id);
  function card(row:T,reason:string,since?:string) {
   return <div key={row.id} className="rounded-xl border bg-background p-4 shadow-sm">
-   <span title={row.owner_id?'Vendedor responsável':'Negócio sem vendedor responsável'} className={`mb-3 inline-flex max-w-full items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${row.owner_id?'bg-muted/30 text-muted-foreground':'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200'}`}><User className="size-3 shrink-0" aria-hidden="true"/><span className="truncate">{row.owner_id?row.owner_name?.trim()||'Vendedor responsável':'Sem vendedor'}</span></span>
-   <p className="font-semibold">{row.wa_contacts?.name||row.wa_contacts?.phone||'Cliente sem nome'}</p>
-   <p className="mt-1 text-xs text-muted-foreground">{OPERATION_LABELS[row.operation as Operation]} · {FUNNEL_STAGE_LABELS[row.stage]??row.stage}</p>
-   <p className="mt-3 text-sm">{reason}</p>
-   {since&&<p className="mt-1 text-xs text-muted-foreground">Pendente há {formatWaiting(Math.max(0,(Date.parse(now)-Date.parse(since))/60000))}</p>}
+   <div className="flex items-start justify-between gap-2"><p className="min-w-0 break-words font-semibold">{row.wa_contacts?.name||row.wa_contacts?.phone||'Cliente sem nome'}</p><span title={row.owner_id?'Vendedor responsável':'Negócio sem vendedor responsável'} className={`inline-flex max-w-[45%] shrink-0 items-center gap-1 rounded-full border px-2 py-0.5 text-xs ${row.owner_id?'bg-muted/30 text-muted-foreground':'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200'}`}><User className="size-3 shrink-0" aria-hidden="true"/><span className="truncate">{row.owner_id?row.owner_name?.trim()||'Vendedor responsável':'Sem vendedor'}</span></span></div>
+   <p className="mt-2 text-sm font-medium">{reason}</p>
+   {since&&<p className="mt-1 text-xs text-muted-foreground">Aguardando há {formatWaiting(Math.max(0,(Date.parse(now)-Date.parse(since))/60000))}</p>}
+   <p className="mt-2 text-xs text-muted-foreground">{OPERATION_LABELS[row.operation as Operation]} · {FUNNEL_STAGE_LABELS[row.stage]??row.stage}</p>
    <Button className="mt-4 min-h-10 w-full" onClick={()=>onOpen(row)}>Abrir atendimento</Button>
   </div>;
  }
  return <section aria-label="Fila de atendimento" className="space-y-4">
   <div><h2 className="text-lg font-semibold">Atender agora · todos os funis</h2><p className="text-sm text-muted-foreground">Os cartões se organizam pelas ações pendentes. As etapas comerciais continuam no negócio.</p></div>
-  <nav aria-label="Escolher fila de atendimento" className="sticky top-0 z-10 grid grid-cols-3 gap-1 rounded-xl border bg-background p-1 md:hidden">{(Object.keys(ATTENDANCE_WORK_LABELS) as Array<keyof typeof ATTENDANCE_WORK_LABELS>).map(group=><Button key={group} variant={activeGroup===group?'default':'ghost'} className="h-auto min-h-14 min-w-0 flex-col whitespace-normal px-1 py-2 text-xs" aria-pressed={activeGroup===group} onClick={()=>setActiveGroup(group)}>{ATTENDANCE_WORK_LABELS[group]}<span>{work.filter(item=>item.group===group).length}</span></Button>)}</nav>
+  <nav aria-label="Escolher fila de atendimento" className="sticky top-0 z-10 grid grid-cols-3 gap-1 rounded-xl border bg-background p-1 md:hidden">{(Object.keys(ATTENDANCE_WORK_LABELS) as Array<keyof typeof ATTENDANCE_WORK_LABELS>).map(group=><Button key={group} variant={activeGroup===group?'default':'ghost'} className="h-auto min-h-14 min-w-0 flex-col whitespace-normal px-1 py-2 text-xs" aria-pressed={activeGroup===group} onClick={()=>setSelectedGroup(group)}>{ATTENDANCE_WORK_LABELS[group]}<span>{work.filter(item=>item.group===group).length}</span></Button>)}</nav>
   <div className="grid items-start gap-4 md:grid-cols-3">
    {(Object.keys(ATTENDANCE_WORK_LABELS) as Array<keyof typeof ATTENDANCE_WORK_LABELS>).map(group=>{
     const items=work.filter(i=>i.group===group);

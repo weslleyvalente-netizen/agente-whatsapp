@@ -152,7 +152,7 @@ describe("markWon", () => {
     const db = makeDb(baseOpportunity);
     updateOpportunity.mockResolvedValue({ ...baseOpportunity, status: "won" });
 
-    const result = await markWon(db, "opp-1", "contrato assinado", actor);
+    const result = await markWon(db, "opp-1", "contrato assinado", 25000, actor);
 
     expect(updateOpportunity).toHaveBeenCalledWith(db, "opp-1", expect.objectContaining({ status: "won" }));
     expect(addOpportunityEvent).toHaveBeenCalledWith(

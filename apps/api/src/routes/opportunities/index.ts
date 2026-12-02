@@ -85,6 +85,37 @@ export default async function opportunityRoutes(app: FastifyInstance) {
     return { available: true, days, ...aggregateProposalMetrics(rows, resolveBusinessCalendar(org.settings.business_calendar), names) };
   });
 
+  app.get<{ Params: { organizationId: string }; Querystring: { days?: string } }>("/organizations/:organizationId/closed-sales", async (request, reply) => {
+    const { organizationId } = request.params;
+    const membership = request.user.memberships.find(m => m.organization_id === organizationId);
+    if (!membership || !isManager(membership.role)) return reply.status(403).send({ error: "Somente gestores" });
+    const days = Math.min(Math.max(Number.parseInt(request.query.days ?? "30", 10) || 30, 1), 365);
+    const db = getAdminClient();
+    const since = new Date(Date.now() - days * 86_400_000).toISOString();
+    const { data: events, error } = await db.from("opportunity_events").select("opportunity_id,created_at")
+      .eq("organization_id", organizationId).eq("event_type", "won").gte("created_at", since).order("created_at", { ascending: false }).limit(5000);
+    if (error) return { available: false, days };
+    const ids = [...new Set((events ?? []).map(event => event.opportunity_id))];
+    if (!ids.length) return { available: true, days, sales: [], total: { count: 0, amount: 0 } };
+    const [deals, reps, origins] = await Promise.all([
+      db.from("opportunities").select("id,operation,sale_amount,owner_id,contact_id,wa_contacts(name,metadata)").eq("organization_id", organizationId).in("id", ids),
+      listSalesReps(db, organizationId),
+      db.from("opportunity_ad_origins").select("opportunity_id,campaign_name,ad_title,basis,platform").eq("organization_id", organizationId).in("opportunity_id", ids),
+    ]);
+    if (deals.error || origins.error) return { available: false, days };
+    const repNames = new Map(reps.map(rep => [rep.user_id, rep.display_name]));
+    const adOrigins = new Map((origins.data ?? []).map(origin => [origin.opportunity_id, origin]));
+    const eventDates = new Map((events ?? []).map(event => [event.opportunity_id, event.created_at]));
+    const sales = (deals.data ?? []).map((deal: any) => {
+      const saved = deal.wa_contacts?.metadata?.lead_origin?.source;
+      const ad = adOrigins.get(deal.id);
+      return { id: deal.id, closedAt: eventDates.get(deal.id), seller: repNames.get(deal.owner_id) ?? "Sem vendedor", operation: deal.operation,
+        amount: Number(deal.sale_amount ?? 0), origin: ad?.campaign_name ? `Campanha · ${ad.campaign_name}` : ad?.ad_title ? `Anúncio · ${ad.ad_title}` : saved ?? "Origem não informada",
+        originEstimated: ad?.basis === "estimated" };
+    });
+    return { available: true, days, sales, total: { count: sales.length, amount: sales.reduce((sum, sale) => sum + sale.amount, 0) } };
+  });
+
   // Prova de cobertura antes de tirar o quadro "Atraso no atendimento": casos do quadro sem card no funil. Só gestor.
   app.get<{ Params: { organizationId: string } }>("/organizations/:organizationId/urgent-coverage", async (request, reply) => {
     const { organizationId } = request.params;
@@ -414,7 +445,15 @@ export default async function opportunityRoutes(app: FastifyInstance) {
     if (!membership) return reply.status(403).send({ error: "Access denied" });
     if (existing.status === "void") return reply.status(409).send({ error: VOID_LOCKED });
 
-    return markWon(db, request.params.opportunityId, parseResult.data.evidence, { type: "human", id: request.user.id });
+    const contact = await getContactById(db, existing.contact_id);
+    if (contact.organization_id !== existing.organization_id) return reply.status(403).send({ error: "Access denied" });
+    const currentMetadata = (contact.metadata ?? {}) as Record<string, unknown>;
+    const currentOrigin = currentMetadata.lead_origin as Record<string, unknown> | undefined;
+    if (!currentOrigin?.source) {
+      const { error } = await db.from("wa_contacts").update({ metadata: { ...currentMetadata, lead_origin: { source: parseResult.data.lead_origin_source, evidence: "Informado pelo vendedor ao fechar a venda", method: "manual", identified_at: new Date().toISOString(), changed_by_id: request.user.id } } }).eq("organization_id", existing.organization_id).eq("id", contact.id);
+      if (error) throw error;
+    }
+    return markWon(db, request.params.opportunityId, parseResult.data.evidence, parseResult.data.sale_amount, { type: "human", id: request.user.id });
   });
 
   app.post<{ Params: { opportunityId: string } }>("/opportunities/:opportunityId/lost", async (request, reply) => {

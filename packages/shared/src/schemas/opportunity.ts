@@ -75,6 +75,8 @@ export const changeOpportunityOperationSchema = z.object({
 
 export const markOpportunityWonSchema = z.object({
   evidence: evidenceSchema,
+  sale_amount: z.coerce.number().positive("Valor fechado precisa ser maior que zero"),
+  lead_origin_source: z.enum(["site_wix", "facebook_ads", "instagram_ads", "meta_ads", "instagram_organic", "store_visit"]),
 });
 
 export const markOpportunityLostSchema = z.object({

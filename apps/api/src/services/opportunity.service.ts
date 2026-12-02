@@ -90,6 +90,7 @@ export async function markWon(
   db: SupabaseClient,
   opportunityId: string,
   evidence: string,
+  saleAmount: number,
   actor: Actor
 ): Promise<Opportunity> {
   const current = await db.from("opportunities").select("*").eq("id", opportunityId).single();
@@ -98,6 +99,7 @@ export async function markWon(
 
   const updated = await updateOpportunity(db, opportunityId, {
     status: "won",
+    sale_amount: saleAmount,
     last_progress_at: new Date().toISOString(),
   });
 
@@ -106,7 +108,7 @@ export async function markWon(
     opportunity_id: opportunityId,
     event_type: "won",
     previous_value: { status: opportunity.status },
-    new_value: { status: "won" },
+    new_value: { status: "won", sale_amount: saleAmount },
     evidence,
     changed_by_type: actor.type,
     changed_by_id: actor.id,
