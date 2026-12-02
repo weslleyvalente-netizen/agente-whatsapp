@@ -53,7 +53,7 @@ it("recusa do banco (papel conferido de novo) vira 403 com a mensagem", async ()
 it("negócio anulado: marcar ganho/perdido ou editar devolve 409 com orientação (sem chegar ao banco)", async () => {
   m.getOpportunityById.mockResolvedValue({ id: "opp", organization_id: "org", status: "void" });
   const app = Fastify(); await app.register(routes);
-  for (const [method, url, payload] of [["POST", "/opportunities/opp/won", { evidence: "fechou" }], ["POST", "/opportunities/opp/lost", { evidence: "x", lost_reason: "sem_interesse" }],
+  for (const [method, url, payload] of [["POST", "/opportunities/opp/won", { evidence: "fechou", sale_amount: 25000, lead_origin_source: "store_visit" }], ["POST", "/opportunities/opp/lost", { evidence: "x", lost_reason: "sem_interesse" }],
     ["PATCH", "/opportunities/opp", { stage: "qualification" }]] as const) {
     const r = await app.inject({ method, url, payload: payload as any });
     expect(r.statusCode, url).toBe(409);

@@ -150,7 +150,7 @@ describe("markWon", () => {
 
   it("sets status to won and logs a won event with the given evidence", async () => {
     const db = makeDb(baseOpportunity);
-    updateOpportunity.mockResolvedValue({ ...baseOpportunity, status: "won" });
+    updateOpportunity.mockResolvedValue({ ...baseOpportunity, status: "won", sale_amount: 25000 });
 
     const result = await markWon(db, "opp-1", "contrato assinado", 25000, actor);
 
@@ -160,11 +160,11 @@ describe("markWon", () => {
       expect.objectContaining({
         event_type: "won",
         previous_value: { status: "open" },
-        new_value: { status: "won" },
+        new_value: { status: "won", sale_amount: 25000 },
         evidence: "contrato assinado",
       })
     );
-    expect(result).toEqual({ ...baseOpportunity, status: "won" });
+    expect(result).toEqual({ ...baseOpportunity, status: "won", sale_amount: 25000 });
   });
 });
 
