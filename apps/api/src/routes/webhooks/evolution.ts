@@ -16,6 +16,7 @@ import type { GreetingFilterConfig } from "@aula-agente/shared";
 import {
   getAdminClient,
   resolveUnresponsiveTasksOnReply,
+  syncSalesPipeline,
   getInstanceByInstanceId,
   updateConversation,
   getIgnoredContact,
@@ -189,7 +190,7 @@ function extractAdContextPrefix(data: Record<string, unknown>): string {
   const body = externalAdReply.body as string | undefined;
   if (!title && !body) return "";
 
-  const details = [title, body].filter(Boolean).join(" — ");
+  const details = [title, body].filter(Boolean).map(value => (value ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" — ");
   return `[Cliente veio de um anúncio: ${details}]\n`;
 }
 
@@ -649,6 +650,14 @@ export default async function evolutionWebhookRoutes(app: FastifyInstance) {
       // never enqueued for the AI and never synced to the CRM.
       if (isIgnoredMinimalRecord) {
         return reply.status(200).send({ ok: true, messageId: message.id, skipped: "ignored_contact" });
+      }
+
+      // Campanha com produto identificado vira negócio independentemente da IA:
+      // takeover, IA desligada ou falha de fila não podem deixar o lead sem funil.
+      try {
+        await syncSalesPipeline(getAdminClient(), organizationId, conversation.id);
+      } catch (err) {
+        request.log.error({ err, conversationId: conversation.id, messageId: message.id }, "Failed to sync campaign lead into sales pipeline");
       }
 
       // Guarda o áudio do cliente no Storage privado (player das conversas).

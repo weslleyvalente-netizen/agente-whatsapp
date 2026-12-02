@@ -7,6 +7,7 @@ import { isWithinBusinessHours, toISODateInTimeZone, validateClosingSettings, DE
 import { createMessage, updateConversation } from "@aula-agente/database";
 import { getSendMessageQueue, getRedisConnection } from "@aula-agente/queue";
 import { acquireConversationLock, releaseConversationLock } from "../lib/lock.js";
+import { ensureFinalCallTask } from "../lib/final-call-task.js";
 
 const INTERVAL_MS = 15 * 60_000;
 
@@ -77,10 +78,11 @@ export async function runNoReplyClosureCheck(db: SupabaseClient, org: Pick<Organ
       if (!cur) continue;
       if (!(await deps.reserve(cur.instance_id, now, dailyLimit))) { usedInstances.add(cur.instance_id); continue; }
       usedInstances.add(cur.instance_id);
+      await ensureFinalCallTask(db, { organizationId: org.id, conversationId: cur.conversation_id, opportunityId: cur.opportunity_id, now });
       const message = await createMessage(db, {
         conversation_id: cur.conversation_id, organization_id: org.id, evolution_message_id: null, role: "agent", content: closing.message, media_url: null, media_type: null,
         // opportunity_id: o negócio que esta despedida encerra (o único aberto do grupo no envio, ou nenhum). O apply só mexe nele.
-        metadata: { no_reply_closure: { anchor: cur.anchor, followup_days: cur.followup_days, opportunity_id: cur.opportunity_id ?? null, queued_at: now.toISOString() } },
+        metadata: { no_reply_closure: { anchor: cur.anchor, followup_days: cur.followup_days, opportunity_id: cur.opportunity_id ?? null, queued_at: now.toISOString() }, final_call_required: true },
       } as any);
       await deps.enqueue({ conversationId: cur.conversation_id, messageId: message.id, instanceId: cur.instance_id, phone: cur.phone, content: closing.message, organizationId: org.id });
       await updateConversation(db, cur.conversation_id, { last_message_at: now.toISOString() } as any);

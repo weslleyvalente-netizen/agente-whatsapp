@@ -4,12 +4,15 @@ import {
   ADVANCED_FUNNEL_STAGES, CALL_OUTCOMES, CALL_STRATEGIES, buildCallReport, suggestCallStrategy,
   type CallLogRow, type CallReportOpportunity,
 } from "@aula-agente/shared";
-import { getAdminClient, getOpportunityById, listSalesReps } from "@aula-agente/database";
+import { getAdminClient, getOpportunityById, listSalesReps, getOpenTasksByContact, resolveAwaitingCustomerPendency } from "@aula-agente/database";
+import { toISODateInTimeZone } from "@aula-agente/shared";
 import { authMiddleware } from "../../middleware/auth.js";
 import { isManager } from "../../lib/lead-visibility.js";
 import { canViewLead } from "../../lib/lead-access.js";
+import { markLost, updateOpportunityFields } from "../../services/opportunity.service.js";
 
 const callLogSchema = z.object({
+  requestId: z.string().uuid().optional(),
   strategy: z.enum(CALL_STRATEGIES),
   outcome: z.enum(CALL_OUTCOMES),
   note: z.string().trim().max(2000).optional(),
@@ -70,7 +73,8 @@ export default async function callLogRoutes(app: FastifyInstance) {
     if (!parsed.success) return reply.status(400).send({ error: parsed.error.issues });
     const ctx = await authorize(request, reply, request.params.opportunityId);
     if (!ctx) return;
-    const { data, error } = await ctx.db.from("sales_call_logs").insert({
+    const row = {
+      ...(parsed.data.requestId ? { id: parsed.data.requestId } : {}),
       organization_id: ctx.opportunity.organization_id,
       opportunity_id: ctx.opportunity.id,
       contact_id: ctx.opportunity.contact_id ?? null,
@@ -79,8 +83,63 @@ export default async function callLogRoutes(app: FastifyInstance) {
       suggested_strategy: suggestCallStrategy(ctx.opportunity.id),
       outcome: parsed.data.outcome,
       note: parsed.data.note || null,
-    }).select("*").single();
-    if (error) throw error;
+    };
+    const matchesRequest = (existing: any) => existing.organization_id === row.organization_id && existing.opportunity_id === row.opportunity_id
+      && existing.rep_user_id === row.rep_user_id && existing.outcome === row.outcome && existing.strategy === row.strategy
+      && (existing.note ?? null) === row.note;
+    let data: any = null;
+    if (parsed.data.requestId) {
+      const existing = await ctx.db.from("sales_call_logs").select("*").eq("id", parsed.data.requestId).maybeSingle();
+      if (existing.error) throw existing.error;
+      if (existing.data) {
+        if (!matchesRequest(existing.data)) return reply.status(409).send({ error: "Este registro de ligação já foi usado com outros dados." });
+        data = existing.data;
+      }
+    }
+    if (!data) {
+      const { data: inserted, error } = await ctx.db.from("sales_call_logs").insert(row).select("*").single();
+      if (error) {
+        // Repetição após timeout concorrente: a primeira requisição pode ter persistido esta mesma chave.
+        if (parsed.data.requestId && error.code === "23505") {
+          const retry = await ctx.db.from("sales_call_logs").select("*").eq("id", parsed.data.requestId).maybeSingle();
+          if (retry.error || !retry.data) throw error;
+          if (!matchesRequest(retry.data)) return reply.status(409).send({ error: "Este registro de ligação já foi usado com outros dados." });
+          data = retry.data;
+        } else throw error;
+      } else data = inserted;
+    }
+    if (ctx.opportunity.contact_id) {
+      try {
+        const openTasks = await getOpenTasksByContact(ctx.db, ctx.opportunity.organization_id, ctx.opportunity.contact_id);
+        const finalCall = openTasks.find(task => task.opportunity_id === ctx.opportunity.id
+          && (task.type === "final_call" || (task.consolidated_pendencies ?? []).some(p => p.type === "final_call")));
+        if (finalCall) {
+          const note = `Ligação final registrada (${parsed.data.outcome}). ${parsed.data.note ?? ""}`.trim();
+          const terminalOutcome = ["no_answer", "no_interest", "wrong_number"].includes(parsed.data.outcome);
+          if (terminalOutcome && ctx.opportunity.status === "open") {
+            const reason = parsed.data.outcome === "no_interest" ? "sem_interesse"
+              : parsed.data.outcome === "wrong_number" ? "telefone_incorreto" : "sem_resposta";
+            await markLost(ctx.db, ctx.opportunity.id, note, reason, null, { type: "human", id: request.user.id });
+          } else if (!terminalOutcome && ctx.opportunity.status === "open") {
+            await updateOpportunityFields(ctx.db, ctx.opportunity.id, {
+              next_action: "Registrar próximo passo após a ligação",
+              next_action_due_date: toISODateInTimeZone(new Date(), "America/Sao_Paulo"),
+              waiting_on: "team",
+              waiting_on_until: null,
+            });
+          }
+          await resolveAwaitingCustomerPendency(ctx.db, ctx.opportunity.organization_id, finalCall.id, "final_call", note, 0, undefined,
+            { type: "human", id: request.user.id });
+        }
+      } catch (err) {
+        request.log.error({ err, opportunityId: ctx.opportunity.id, callLogId: data.id }, "Failed to resolve final-call task after call log");
+        return reply.status(503).send({
+          error: `A ligação ficou registrada, mas o CRM não concluiu a atualização da pendência. Tente salvar novamente para concluir sem duplicar o registro (${data.id}).`,
+          callLogId: data.id,
+          requestId: parsed.data.requestId ?? data.id,
+        });
+      }
+    }
     return reply.status(201).send(data);
   });
 

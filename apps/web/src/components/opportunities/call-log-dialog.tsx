@@ -22,13 +22,14 @@ export function CallLogDialog({ opportunityId, onClose, onSaved, onRequestReturn
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [savedOutcome, setSavedOutcome] = useState<CallOutcome | null>(null);
+  const [requestId] = useState(() => crypto.randomUUID());
   useEffect(() => { setStrategy(suggested); }, [suggested]);
 
   async function save() {
     if (!outcome || saving) return;
     setSaving(true); setError(null);
     try {
-      await apiFetch(`/opportunities/${opportunityId}/call-logs`, { method: "POST", body: JSON.stringify({ strategy, outcome, ...(note.trim() ? { note: note.trim() } : {}) }) });
+      await apiFetch(`/opportunities/${opportunityId}/call-logs`, { method: "POST", body: JSON.stringify({ requestId, strategy, outcome, ...(note.trim() ? { note: note.trim() } : {}) }) });
       onSaved();
       if (outcome === "callback" || outcome === "no_answer") setSavedOutcome(outcome); else onClose();
     } catch (err) { setError((err as Error).message); } finally { setSaving(false); }
