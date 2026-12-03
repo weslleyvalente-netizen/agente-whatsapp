@@ -4,15 +4,15 @@ const org='00000000-0000-0000-0000-000000000001',tid='00000000-0000-0000-0000-00
 const st=vi.hoisted(()=>({
  role:'owner',table:null as any,published:[] as any[],orgSettings:{} as any,orgErr:false,
  extract:vi.fn(),create:vi.fn(),replace:vi.fn(),publish:vi.fn(),upload:vi.fn(),remove:vi.fn(),sign:vi.fn(),archive:vi.fn(),
- publishErr:null as any,
+ publishErr:null as any,all:null as any[]|null,userName:'Weslley' as string|null,
 }));
 vi.mock('../../middleware/auth.js',()=>({authMiddleware:async(req:any)=>{req.user={id:'u1',memberships:[{organization_id:'00000000-0000-0000-0000-000000000001',role:st.role}]};}}));
 vi.mock('@aula-agente/agent-runtime',()=>({getColetaSnapshot:async()=>null,resolveConsorcioQuote:async()=>({})}));
 vi.mock('../../services/liberacred-import.service.js',()=>({NO_ANTHROPIC_AGENT_ERROR:'Nenhum agente Anthropic ativo para ler o PDF',extractLiberaCredFromPdf:(...a:any[])=>st.extract(...a)}));
 vi.mock('@aula-agente/database',()=>({
- getAdminClient:()=>({storage:{from:()=>({upload:st.upload,remove:st.remove,createSignedUrl:st.sign})}}),
+ getAdminClient:()=>({storage:{from:()=>({upload:st.upload,remove:st.remove,createSignedUrl:st.sign})},auth:{admin:{getUserById:async()=>({data:{user:st.userName?{email:'g@x.com',user_metadata:{full_name:st.userName}}:null}})}}}),
  getPriceTableSettings:async()=>({liberacred_change_alert_pct:15}),
- listLiberaCredTables:async()=>[st.table],
+ listLiberaCredTables:async()=>st.all??[st.table],
  getOrganizationById:async()=>{if(st.orgErr)throw new Error('x');return {settings:st.orgSettings};},
  getPublishedLiberaCredTables:async()=>st.published,
  getLiberaCredTable:async()=>st.table,
@@ -31,7 +31,7 @@ async function upload(type:string,content:string|Buffer){const m=multipart(type,
 const upd=(over:any={})=>({programa:'Libera Cred 12x/18x',vigente_em:'2026-01-08',conditions_text:'x',rows:[row()],acknowledged_flags:[],...over});
 
 describe('liberacred rotas',()=>{
- beforeEach(()=>{st.role='owner';st.table=draft();st.published=[];st.publishErr=null;st.orgSettings={};st.orgErr=false;Object.values(st).forEach((v:any)=>v?.mockReset?.());
+ beforeEach(()=>{st.role='owner';st.table=draft();st.published=[];st.publishErr=null;st.all=null;st.userName='Weslley';st.orgSettings={};st.orgErr=false;Object.values(st).forEach((v:any)=>v?.mockReset?.());
   st.upload.mockResolvedValue({error:null});st.remove.mockResolvedValue({error:null});st.sign.mockResolvedValue({data:{signedUrl:'https://s/x'},error:null});
   st.extract.mockResolvedValue({extraction:{programa:'Libera Cred 12x/18x',vigente_em:'2026-01-08',conditions_text:'r',rows:[row()]},flags:[]});});
  it('403 para não-gestor',async()=>{st.role='member';expect((await call('GET','')).statusCode).toBe(403);});
@@ -62,6 +62,39 @@ describe('liberacred rotas',()=>{
   expect((await call('POST','/drafts/'+tid+'/publish')).statusCode).toBe(200);expect(st.publish).toHaveBeenCalled();});
  it('publicar com erro, mesmo reconhecido → 409',async()=>{st.table=draft({rows:[row({valor_entrada:999})],acknowledged_flags:['entrada:FZ25:30']});const r=await call('POST','/drafts/'+tid+'/publish');expect(r.statusCode).toBe(409);expect(st.publish).not.toHaveBeenCalled();});
  it('erro do banco ao publicar vira 409 com a mensagem',async()=>{st.publishErr={code:'P0001',message:'Tabela sem linhas não pode ser publicada'};const r=await call('POST','/drafts/'+tid+'/publish');expect(r.statusCode).toBe(409);expect(r.json().error).toBe('Tabela sem linhas não pode ser publicada');});
+ it('publicar sem motivo de confirmação: grava confirmação nula',async()=>{
+  st.table=draft({vigente_em:'2026-11-20',created_at:'2026-12-03T14:00:00Z'});
+  expect((await call('POST','/drafts/'+tid+'/publish')).statusCode).toBe(200);
+  expect(st.publish.mock.calls[0][4]).toBeNull();
+ });
+ it('vigência com mais de 30 dias: sem confirmação → 409 com as datas; com confirmação → publica e grava quem, quando e o quê',async()=>{
+  st.table=draft({vigente_em:'2026-09-23',created_at:'2026-12-03T14:00:00Z'});
+  const r=await call('POST','/drafts/'+tid+'/publish');
+  expect(r.statusCode).toBe(409);
+  expect(r.json().error).toBe('Confirme que esta ainda é a tabela oficial do banco antes de publicar.');
+  expect(r.json().validade).toMatchObject({vigente_em:'2026-09-23',enviada_em:'2026-12-03',vale_ate:'2027-01-02',motivos:[{id:'vigencia-antiga'}]});
+  expect(st.publish).not.toHaveBeenCalled();
+  expect((await call('POST','/drafts/'+tid+'/publish',{confirmar_validade:false})).statusCode).toBe(409);
+  const ok=await call('POST','/drafts/'+tid+'/publish',{confirmar_validade:true});
+  expect(ok.statusCode).toBe(200);
+  const [,o,t,u,conf]=st.publish.mock.calls[0];
+  expect([o,t,u]).toEqual([org,tid,'u1']);
+  expect(conf).toMatchObject({vigente_em:'2026-09-23',enviada_em:'2026-12-03',vale_ate:'2027-01-02',confirmado_por_nome:'Weslley',motivos:[{id:'vigencia-antiga'}]});
+ });
+ it('reenvio da mesma vigência (tabela já publicada ou arquivada) exige confirmação',async()=>{
+  st.table=draft({vigente_em:'2026-11-20',created_at:'2026-12-03T14:00:00Z'});
+  st.all=[st.table,{id:'velha',programa:'Libera Cred 12x/18x',status:'archived',vigente_em:'2026-11-20',created_at:'2026-11-21T13:00:00Z',rows:[]}];
+  const r=await call('POST','/drafts/'+tid+'/publish');
+  expect(r.statusCode).toBe(409);expect(r.json().validade.motivos.map((m:any)=>m.id)).toEqual(['reenvio']);
+  expect((await call('POST','/drafts/'+tid+'/publish',{confirmar_validade:true})).statusCode).toBe(200);
+  expect(st.publish.mock.calls[0][4].motivos[0].id).toBe('reenvio');
+ });
+ it('nome de quem confirmou cai no rótulo genérico se o usuário não for encontrado; corpo inválido → 400',async()=>{
+  st.userName=null;st.table=draft({vigente_em:'2026-09-23',created_at:'2026-12-03T14:00:00Z'});
+  expect((await call('POST','/drafts/'+tid+'/publish',{confirmar_validade:true})).statusCode).toBe(200);
+  expect(st.publish.mock.calls[0][4].confirmado_por_nome).toBe('Gestor');
+  expect((await call('POST','/drafts/'+tid+'/publish',{confirmar_validade:'sim'})).statusCode).toBe(400);
+ });
  it('publicar tabela inexistente → 404',async()=>{st.table=null;expect((await call('POST','/drafts/'+tid+'/publish')).statusCode).toBe(404);});
  it('arquivar a publicada → 200 com status archived',async()=>{st.table=draft({status:'published'});st.archive.mockResolvedValue({...draft(),status:'archived'});const r=await call('POST','/'+tid+'/archive');expect(r.statusCode).toBe(200);expect(r.json().status).toBe('archived');expect(st.archive).toHaveBeenCalledWith(expect.anything(),org,tid);});
  it('arquivar inexistente ou de outra organização → 404; id inválido → 404',async()=>{st.table=null;expect((await call('POST','/'+tid+'/archive')).statusCode).toBe(404);expect((await call('POST','/nao-e-uuid/archive')).statusCode).toBe(404);expect(st.archive).not.toHaveBeenCalled();});

@@ -1,6 +1,6 @@
 -- ENSAIO NO PLAYGROUND — liga o consórcio SÓ NO RASCUNHO, antes da etapa A (PR #146).
 -- Agente 3ada5b0a-10b6-45fd-a210-aa42f746cc93 (MarIAna), organização cf01d00d-77f9-42bf-afd7-f22819f201c8. Bloco antigo: md5 302b2589e11b7859856545ab5e1c4798 (1245 caracteres, lido da produção
--- em 03/12/2026, idêntico no prompt publicado e em agent_configs.knowledge.precos_notas). Texto A: md5 28f0f4fd0b74cfdff0fe88ad7b70ce68.
+-- em 03/12/2026, idêntico no prompt publicado e em agent_configs.knowledge.precos_notas). Texto A: md5 e26f82fcf4495caa3b199348904677de.
 -- Uma transação só e conferências antes e depois: se qualquer uma falhar, a transação aborta e NADA muda.
 -- Não mexe no Libera Cred (bloco LIBERACRED, chave consult_liberacred), em rodízio, vendedores ou webhooks.
 -- Só o RASCUNHO (agent_configs: precos_notas e tools_config), que é o que o Playground usa. O agente publicado
@@ -41,7 +41,8 @@ Cite sempre a coleta devolvida pela ferramenta.
 Se o status for ambiguo, não cote: pergunte ao cliente qual dos modelos_possiveis ele quer e consulte de novo com o escolhido.
 Se o status for sem_regra, bem_sem_vagas ou indisponivel, não cote: diga que vai confirmar e ofereça o consultor.
 Se o status for requer_consultor, não informe nenhum valor (nem parcela nem crédito): diga que esse plano precisa ser confirmado por um consultor e encaminhe com requestHuman.
-Cota com parcela reduzida (parcela_reduzida_ate_contemplacao): repasse o aviso exatamente como veio e diga sempre, juntos, o crédito até a contemplação (credito_ate_contemplacao_fmt) e que o crédito cheio (credito_cheio_fmt) só vale depois de contemplado; nunca apresente o crédito cheio como disponível antes da contemplação.
+Cota com parcela reduzida (parcela_reduzida_ate_contemplacao): explique de forma comercial, natural e objetiva, com base no aviso e sem mudar nenhum valor nem percentual. Diga sempre, juntos: a parcela (parcela_fmt) é reduzida só até a contemplação; até ser contemplado o crédito é credito_ate_contemplacao_fmt, que corresponde a percentual_ate_contemplacao_fmt do crédito cheio (credito_cheio_fmt); e o crédito cheio só vale depois de contemplado. O percentual é a parte do crédito considerada até a contemplação, nunca desconto; não confunda com crédito parcial nem com 110% TOP. Nunca apresente o crédito cheio como disponível antes da contemplação.
+Nunca calcule, estime nem informe a parcela depois da contemplação: diga que o consultor explica as condições dessa fase.
 Se prazo_solicitado_disponivel vier false, diga que o prazo pedido não está disponível e mostre o mais próximo.
 Não cite grupo nem vagas, a menos que o cliente pergunte.
 Se o campo reajuste for IPCA, avise o cliente do reajuste.

@@ -7,12 +7,14 @@ import {
   DEFAULT_REDUCED_QUOTA_NOTICE,
   formatBRL,
   formatColetaLabel,
+  formatPercentBR,
   hasReducedInstallmentSignal,
   isColetaStale,
   isReducedCreditConfirmed,
   matchConsorcioRule,
   resolveConsorcioRuleMatch,
   normalizeModelText,
+  reducedCreditPercent,
   renderReducedNotice,
   selectBensByCredit,
   type ColetaCredito,
@@ -74,6 +76,36 @@ describe("buildConsorcioQuote", () => {
     expect(q.parcela_reduzida_ate_contemplacao!.itens[0]!.valor_credito).toBe(26600);
     expect(q.parcela_reduzida_ate_contemplacao!.aviso).toContain("R$ 26.600,00");
     expect(q.parcela_reduzida_ate_contemplacao!.aviso).toContain("R$ 38.000,00");
+  });
+
+  it("exemplo do dono: percentual calculado dos dois créditos do site, aviso com os dois créditos e sem parcela pós-contemplação", () => {
+    const q = ok(buildConsorcioQuote(rows, "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)", { ...opts, targets: [] }));
+    const bloco = q.parcela_reduzida_ate_contemplacao!;
+    expect(bloco.itens[0]).toMatchObject({
+      tipo_venda: "042 - SUPER GRUPO MASTER IPCA PR",
+      prazo: 60,
+      parcela: 555.62,
+      credito_ate_contemplacao: 26600,
+      credito_cheio: 38000,
+      percentual_ate_contemplacao: 70,
+    });
+    expect(bloco.aviso).toBe(
+      "Esta cota tem parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de R$ 26.600,00, que corresponde a 70% do crédito cheio de R$ 38.000,00. Depois da contemplação vale o crédito cheio, e as condições dessa fase o consultor explica em detalhe.",
+    );
+    expect(bloco.aviso).not.toMatch(/desconto/i);
+    // Nenhum campo de parcela depois da contemplação.
+    expect(Object.keys(bloco.itens[0]!).filter((k) => /apos|depois|pos_contempla/i.test(k))).toEqual([]);
+  });
+
+  it("percentual vem dos valores, não do nome do bem (outro percentual no futuro)", () => {
+    const base = rows.find((r) => r.bem === "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)" && r.valor_credito_efetivo != null)!;
+    const bem = "AUTOMÓVEL R$40 MIL (72,5% = R$29.000 MIL)";
+    const q = ok(buildConsorcioQuote([{ ...base, bem, valor_credito: 40000, valor_credito_efetivo: 29000 }], bem, { ...opts, targets: [] }));
+    expect(q.parcela_reduzida_ate_contemplacao!.itens[0]!.percentual_ate_contemplacao).toBe(72.5);
+    expect(q.parcela_reduzida_ate_contemplacao!.aviso).toContain("que corresponde a 72,5% do crédito cheio de R$ 40.000,00");
+    // Mesmo com o nome dizendo 70%, vale a proporção dos créditos devolvidos.
+    const q2 = ok(buildConsorcioQuote([{ ...base, valor_credito: 38000, valor_credito_efetivo: 30400 }], base.bem, { ...opts, targets: [] }));
+    expect(q2.parcela_reduzida_ate_contemplacao!.itens[0]!.percentual_ate_contemplacao).toBe(80);
   });
 
   it("'FLUO - 70%' não é cota reduzida", () => {
@@ -297,5 +329,14 @@ describe("helpers", () => {
   it("formatBRL e renderReducedNotice", () => {
     expect(formatBRL(1234.5)).toBe("R$ 1.234,50");
     expect(renderReducedNotice("{credito_ate_contemplacao}/{credito_cheio}", { credito_ate_contemplacao: 26600, credito_cheio: 38000 })).toBe("R$ 26.600,00/R$ 38.000,00");
+    expect(renderReducedNotice("{percentual_ate_contemplacao}", { credito_ate_contemplacao: 26600, credito_cheio: 38000 })).toBe("70%");
+  });
+
+  it("reducedCreditPercent e formatPercentBR", () => {
+    expect(reducedCreditPercent(26600, 38000)).toBe(70);
+    expect(reducedCreditPercent(29000, 40000)).toBe(72.5);
+    expect(reducedCreditPercent(20000, 30000)).toBe(66.7);
+    expect(formatPercentBR(70)).toBe("70%");
+    expect(formatPercentBR(66.7)).toBe("66,7%");
   });
 });

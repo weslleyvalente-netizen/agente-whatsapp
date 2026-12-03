@@ -1,5 +1,5 @@
 -- APLICAÇÃO da migração 20261203120000 (PR #146). Conteúdo idêntico a supabase/migrations/20261203120000_price_tables.sql
--- (SHA-256 do arquivo: 89d33e41d12ad94f770cd929699986c6c9c1c9d843dfe7aa6541a0a41fd429dc; md5: d2470ea09facf00a9856893df9157065).
+-- (SHA-256 do arquivo: 685127f27b2f5d245e2cef7f6ce228efa3209c942a3d3ba61e6ac619ec371572; md5: 52341fdb631b4b88535053836e14d796).
 -- Uma transação só: qualquer falha (lock_timeout de 5 s, versão já registrada, objeto em conflito) desfaz TUDO.
 -- NÃO usar `supabase db push` (há migrações aplicadas pelo SQL Editor sem registro; ele tentaria reaplicá-las).
 -- Rodar ANTES do merge do PR #146: o merge na main reimplanta api, web e worker automaticamente pelo EasyPanel.
@@ -33,7 +33,7 @@ CREATE TABLE IF NOT EXISTS public.price_table_settings (
   organization_id uuid PRIMARY KEY REFERENCES public.organizations(id) ON DELETE CASCADE,
   consorcio_prazos jsonb NOT NULL DEFAULT '{"Motocicletas":[36,48,60,72,80]}'::jsonb,
   consorcio_max_age_hours int NOT NULL DEFAULT 36 CHECK (consorcio_max_age_hours BETWEEN 1 AND 168),
-  reduced_quota_notice text NOT NULL DEFAULT 'Atenção: esta é uma cota com parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao} (o crédito cheio do plano é {credito_cheio}). As condições depois da contemplação o consultor explica em detalhe.',
+  reduced_quota_notice text NOT NULL DEFAULT 'Esta cota tem parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao}, que corresponde a {percentual_ate_contemplacao} do crédito cheio de {credito_cheio}. Depois da contemplação vale o crédito cheio, e as condições dessa fase o consultor explica em detalhe.',
   liberacred_change_alert_pct numeric NOT NULL DEFAULT 15 CHECK (liberacred_change_alert_pct > 0),
   updated_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS public.liberacred_tables (
   created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   published_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   published_at timestamptz,
+  -- Confirmação explícita do gestor, ao publicar, de que a tabela ainda é a oficial do banco (exigida quando a vigência
+  -- tem mais dias que o limite de validade ou quando já houve tabela do mesmo programa com a mesma vigência).
+  -- validity_confirmation guarda o que foi confirmado: motivos, vigência, data de envio, validade e nome de quem confirmou.
+  validity_confirmed_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  validity_confirmed_at timestamptz,
+  validity_confirmation jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS liberacred_tables_one_published
@@ -164,7 +170,8 @@ END;
 $$;
 
 -- Publica um rascunho numa única transação: arquiva a publicada do mesmo programa e publica esta.
-CREATE OR REPLACE FUNCTION public.publish_liberacred_table(p_org uuid, p_table uuid, p_user uuid)
+-- p_validity_confirmation: confirmação de validade feita por p_user neste ato (null quando não foi exigida).
+CREATE OR REPLACE FUNCTION public.publish_liberacred_table(p_org uuid, p_table uuid, p_user uuid, p_validity_confirmation jsonb)
 RETURNS uuid
 LANGUAGE plpgsql
 SET search_path = ''
@@ -191,7 +198,10 @@ BEGIN
   WHERE organization_id = p_org AND programa = v_programa AND status = 'published';
 
   UPDATE public.liberacred_tables
-  SET status = 'published', published_at = now(), published_by = p_user
+  SET status = 'published', published_at = now(), published_by = p_user,
+      validity_confirmed_by = CASE WHEN p_validity_confirmation IS NULL THEN NULL ELSE p_user END,
+      validity_confirmed_at = CASE WHEN p_validity_confirmation IS NULL THEN NULL ELSE now() END,
+      validity_confirmation = p_validity_confirmation
   WHERE id = p_table;
 
   RETURN p_table;
@@ -203,11 +213,11 @@ $$;
 
 -- Só a service role chama as funções.
 REVOKE ALL ON FUNCTION public.record_consorcio_unmatched(uuid, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.replace_liberacred_draft(uuid, uuid, text, date, text, jsonb, text[], jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_consorcio_unmatched(uuid, text) TO service_role;
-GRANT EXECUTE ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.replace_liberacred_draft(uuid, uuid, text, date, text, jsonb, text[], jsonb) TO service_role;
 
@@ -284,7 +294,7 @@ CREATE TABLE IF NOT EXISTS public.price_table_settings (
   organization_id uuid PRIMARY KEY REFERENCES public.organizations(id) ON DELETE CASCADE,
   consorcio_prazos jsonb NOT NULL DEFAULT '{"Motocicletas":[36,48,60,72,80]}'::jsonb,
   consorcio_max_age_hours int NOT NULL DEFAULT 36 CHECK (consorcio_max_age_hours BETWEEN 1 AND 168),
-  reduced_quota_notice text NOT NULL DEFAULT 'Atenção: esta é uma cota com parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao} (o crédito cheio do plano é {credito_cheio}). As condições depois da contemplação o consultor explica em detalhe.',
+  reduced_quota_notice text NOT NULL DEFAULT 'Esta cota tem parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao}, que corresponde a {percentual_ate_contemplacao} do crédito cheio de {credito_cheio}. Depois da contemplação vale o crédito cheio, e as condições dessa fase o consultor explica em detalhe.',
   liberacred_change_alert_pct numeric NOT NULL DEFAULT 15 CHECK (liberacred_change_alert_pct > 0),
   updated_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   updated_at timestamptz NOT NULL DEFAULT now()
@@ -319,6 +329,12 @@ CREATE TABLE IF NOT EXISTS public.liberacred_tables (
   created_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   published_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
   published_at timestamptz,
+  -- Confirmação explícita do gestor, ao publicar, de que a tabela ainda é a oficial do banco (exigida quando a vigência
+  -- tem mais dias que o limite de validade ou quando já houve tabela do mesmo programa com a mesma vigência).
+  -- validity_confirmation guarda o que foi confirmado: motivos, vigência, data de envio, validade e nome de quem confirmou.
+  validity_confirmed_by uuid REFERENCES auth.users(id) ON DELETE SET NULL,
+  validity_confirmed_at timestamptz,
+  validity_confirmation jsonb,
   created_at timestamptz NOT NULL DEFAULT now()
 );
 CREATE UNIQUE INDEX IF NOT EXISTS liberacred_tables_one_published
@@ -415,7 +431,8 @@ END;
 $$;
 
 -- Publica um rascunho numa única transação: arquiva a publicada do mesmo programa e publica esta.
-CREATE OR REPLACE FUNCTION public.publish_liberacred_table(p_org uuid, p_table uuid, p_user uuid)
+-- p_validity_confirmation: confirmação de validade feita por p_user neste ato (null quando não foi exigida).
+CREATE OR REPLACE FUNCTION public.publish_liberacred_table(p_org uuid, p_table uuid, p_user uuid, p_validity_confirmation jsonb)
 RETURNS uuid
 LANGUAGE plpgsql
 SET search_path = ''
@@ -442,7 +459,10 @@ BEGIN
   WHERE organization_id = p_org AND programa = v_programa AND status = 'published';
 
   UPDATE public.liberacred_tables
-  SET status = 'published', published_at = now(), published_by = p_user
+  SET status = 'published', published_at = now(), published_by = p_user,
+      validity_confirmed_by = CASE WHEN p_validity_confirmation IS NULL THEN NULL ELSE p_user END,
+      validity_confirmed_at = CASE WHEN p_validity_confirmation IS NULL THEN NULL ELSE now() END,
+      validity_confirmation = p_validity_confirmation
   WHERE id = p_table;
 
   RETURN p_table;
@@ -454,11 +474,11 @@ $$;
 
 -- Só a service role chama as funções.
 REVOKE ALL ON FUNCTION public.record_consorcio_unmatched(uuid, text) FROM PUBLIC, anon, authenticated;
-REVOKE ALL ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid, jsonb) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.replace_liberacred_draft(uuid, uuid, text, date, text, jsonb, text[], jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_consorcio_unmatched(uuid, text) TO service_role;
-GRANT EXECUTE ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid, jsonb) TO service_role;
 GRANT EXECUTE ON FUNCTION public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid) TO service_role;
 GRANT EXECUTE ON FUNCTION public.replace_liberacred_draft(uuid, uuid, text, date, text, jsonb, text[], jsonb) TO service_role;
 

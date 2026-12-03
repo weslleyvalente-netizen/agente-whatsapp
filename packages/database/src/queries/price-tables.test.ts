@@ -87,12 +87,20 @@ describe("publishLiberaCredTable", () => {
     const tableRow = { id: "t", programa: "P", status: "published", rows: [] };
     const { client, rpcCalls } = fakeClient({ liberacred_tables: [{ data: tableRow }] }, { data: "t" });
     const out = await publishLiberaCredTable(client, "org", "t", "user");
-    expect(rpcCalls).toEqual([{ fn: "publish_liberacred_table", args: { p_org: "org", p_table: "t", p_user: "user" } }]);
+    expect(rpcCalls).toEqual([{ fn: "publish_liberacred_table", args: { p_org: "org", p_table: "t", p_user: "user", p_validity_confirmation: null } }]);
     expect(out.id).toBe("t");
   });
   it("propaga o erro da RPC", async () => {
     const { client } = fakeClient({}, { error: new Error("Tabela não encontrada ou não está em rascunho") });
     await expect(publishLiberaCredTable(client, "org", "t", "user")).rejects.toThrow("não está em rascunho");
+  });
+  it("passa a confirmação de validade feita no ato de publicar", async () => {
+    const conf = { vigente_em: "2026-09-23", enviada_em: "2026-12-03", vale_ate: "2027-01-02", motivos: [{ id: "vigencia-antiga" as const, message: "m" }], confirmado_por_nome: "Gestor" };
+    const tableRow = { id: "t", programa: "P", status: "published", validity_confirmation: conf, rows: [] };
+    const { client, rpcCalls } = fakeClient({ liberacred_tables: [{ data: tableRow }] }, { data: "t" });
+    const out = await publishLiberaCredTable(client, "org", "t", "user", conf);
+    expect(out.validity_confirmation).toEqual(conf);
+    expect(rpcCalls[0]).toEqual({ fn: "publish_liberacred_table", args: { p_org: "org", p_table: "t", p_user: "user", p_validity_confirmation: conf } });
   });
 });
 

@@ -11,6 +11,7 @@ import {
   buildConsorcioQuote,
   formatBRL,
   formatColetaLabel,
+  formatPercentBR,
   isColetaStale,
   resolveConsorcioRuleMatch,
   normalizeModelText,
@@ -139,6 +140,7 @@ function reducedItem(i: ReducedQuoteItem) {
     parcela_fmt: formatBRL(i.parcela),
     credito_ate_contemplacao_fmt: formatBRL(i.credito_ate_contemplacao),
     credito_cheio_fmt: formatBRL(i.credito_cheio),
+    percentual_ate_contemplacao_fmt: formatPercentBR(i.percentual_ate_contemplacao),
   };
 }
 
@@ -162,8 +164,10 @@ export function createConsultConsorcioTool(params: { organizationId: string; san
       "Consulta as parcelas de consórcio na coleta diária do site de grupos. Use SEMPRE que o cliente pedir valor, parcela ou crédito de consórcio. " +
       "Nunca informe valor de consórcio que não tenha vindo deste retorno (nem de tabela antiga, do histórico da conversa ou de memória), e cite sempre o campo `coleta` (ex.: \"coleta de 02/12 às 08:14\"). " +
       "Use os campos terminados em _fmt para falar valores. " +
-      "Se vier `parcela_reduzida_ate_contemplacao`: é cota com parcela reduzida até a contemplação. Repasse o `aviso` exatamente como veio, nunca misture esses valores com os normais e sempre diga as duas coisas juntas: " +
-      "até ser contemplado o crédito é `credito_ate_contemplacao_fmt`, e o `credito_cheio_fmt` só vale depois da contemplação. Nunca apresente o crédito cheio como disponível antes da contemplação. " +
+      "Se vier `parcela_reduzida_ate_contemplacao`: é cota com parcela reduzida até a contemplação. Explique de forma comercial, natural e objetiva, com base no `aviso` e sem mudar nenhum valor nem percentual dele, e nunca misture esses valores com os normais. Diga sempre, juntos: " +
+      "a parcela (`parcela_fmt`) é reduzida só até a contemplação; até ser contemplado o crédito é `credito_ate_contemplacao_fmt`, que corresponde a `percentual_ate_contemplacao_fmt` do crédito cheio (`credito_cheio_fmt`); e o crédito cheio só vale depois da contemplação. " +
+      "O percentual é a parte do crédito cheio considerada até a contemplação: nunca o apresente como desconto. Isso não é plano de crédito parcial nem 110% TOP. Nunca apresente o crédito cheio como disponível antes da contemplação. " +
+      "Nunca calcule, estime nem informe a parcela depois da contemplação (este retorno não traz esse valor): diga que o consultor explica as condições dessa fase. " +
       "Se o status for `ambiguo`, NÃO apresente valores: pergunte ao cliente qual destes modelos ele quer (`modelos_possiveis`) e consulte de novo com o escolhido. " +
       "Se o cliente pedir um prazo específico, passe `prazo` (meses). Se vier `prazo_solicitado_disponivel: false`, diga que o prazo pedido não está disponível e mostre o prazo mais próximo que veio nos itens. Passe `modelo` para motos (ex.: \"CG 160 Titan\"); para carro ou imóvel passe `produto` e `credito_desejado`. " +
       "Se o status for `requer_consultor`, NÃO informe nenhum valor (nem parcela nem crédito, nem de outra fonte): diga que esse plano precisa ser confirmado por um consultor e encaminhe para o atendimento humano (requestHuman). " +

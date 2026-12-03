@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import multipart from '@fastify/multipart';
 import {z} from 'zod';
-import {consorcioRuleInputSchema,priceTableSettingsSchema,isColetaStale,liberaCredDraftUpdateSchema,checkLiberaCredDraft,DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG} from '@aula-agente/shared';
+import {consorcioRuleInputSchema,priceTableSettingsSchema,isColetaStale,liberaCredDraftUpdateSchema,checkLiberaCredDraft,liberaCredValidityCheck,DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG} from '@aula-agente/shared';
 import {listLiberaCredTables,getPublishedLiberaCredTables,getLiberaCredTable,createLiberaCredDraft,replaceLiberaCredDraft,publishLiberaCredTable,archiveLiberaCredTable,getAdminClient,listConsorcioRules,insertConsorcioRule,updateConsorcioRule,deleteConsorcioRule,getPriceTableSettings,upsertPriceTableSettings,listUnmatchedConsorcioQueries,getOrganizationById} from '@aula-agente/database';
 import {getColetaSnapshot,resolveConsorcioQuote} from '@aula-agente/agent-runtime';
 import {authMiddleware} from '../../middleware/auth.js';
@@ -164,8 +164,17 @@ export default async function priceTablesRoutes(app:FastifyInstance){
   catch(e){const m=dbMessage(e);if(m)return reply.code(409).send({error:m});throw e;}
  });
 
+ // Nome de quem confirmou a validade, gravado junto da confirmação (o histórico não depende de consultar o usuário depois).
+ async function nomeDoUsuario(userId:string){
+  try{const u=(await db().auth.admin.getUserById(userId)).data?.user;const n=u?.user_metadata?.full_name??u?.user_metadata?.name??u?.email?.split('@')[0];if(n)return String(n);}catch{/* usa o rótulo genérico */}
+  return 'Gestor';
+ }
+ const publishBody=z.object({confirmar_validade:z.boolean().optional()});
+
  app.post<{Params:Params}>(lc+'/drafts/:tableId/publish',async(req,reply)=>{
   const org=req.params.organizationId,id=tableId(req);
+  const body=publishBody.safeParse(req.body??{});
+  if(!body.success)return reply.code(400).send({error:'Pedido inválido'});
   const current=id?await getLiberaCredTable(db(),org,id):null;
   if(!current)return reply.code(404).send({error:'Tabela não encontrada'});
   if(current.status!=='draft')return reply.code(409).send({error:'Tabela não está em rascunho'});
@@ -173,7 +182,15 @@ export default async function priceTablesRoutes(app:FastifyInstance){
   const flags=checkLiberaCredDraft(current,await previousFor(org,current.programa,current.id),settings.liberacred_change_alert_pct);
   const ack=new Set(current.acknowledged_flags);
   if(flags.some(f=>f.level==='erro'||!ack.has(f.id)))return reply.code(409).send({error:'Há alertas sem confirmação',flags});
-  try{return await publishLiberaCredTable(db(),org,id!,user(req));}
+  // Vigência antiga ou reenvio da mesma vigência: só publica com a confirmação explícita do gestor neste ato (validade não renova em silêncio).
+  const [todas,maxAge]=await Promise.all([listLiberaCredTables(db(),org),liberaCredMaxAgeDays(org)]);
+  const validade=liberaCredValidityCheck(current,todas,maxAge);
+  let confirmacao=null;
+  if(validade.motivos.length>0){
+   if(body.data.confirmar_validade!==true)return reply.code(409).send({error:'Confirme que esta ainda é a tabela oficial do banco antes de publicar.',validade});
+   confirmacao={...validade,confirmado_por_nome:await nomeDoUsuario(user(req))};
+  }
+  try{return await publishLiberaCredTable(db(),org,id!,user(req),confirmacao);}
   catch(e){const m=dbMessage(e);if(m)return reply.code(409).send({error:m});throw e;}
  });
 

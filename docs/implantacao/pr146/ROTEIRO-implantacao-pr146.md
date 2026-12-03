@@ -23,6 +23,7 @@ Cada fase só começa com autorização do dono e depois de a anterior estar val
    - o bucket privado;
    - a constraint;
    - as 23 regras, com a FZ25 no plano 110% TOP;
+   - as colunas da confirmação de validade do Libera Cred e o aviso da cota reduzida com o percentual;
    - nenhuma tabela Libera Cred ainda;
    - as duas chaves desligadas;
    - o md5 do registro igual ao do arquivo.
@@ -50,7 +51,8 @@ Cada fase só começa com autorização do dono e depois de a anterior estar val
 2. Libera Cred:
    - enviar o PDF da tabela e conferir a grade e os alertas;
    - publicar;
-   - a tela deve mostrar "Vale para a MarIAna até [data do envio + 30 dias]". A validade conta do envio (decisão do dono, 03/12).
+   - a tela deve mostrar as três datas (documento 23/09/2026, envio, expiração) e "Vale para a MarIAna até [data do envio + 30 dias]". A validade conta do envio (decisão do dono, 03/12).
+   - como a vigência 23/09 tem mais de 30 dias, o botão Publicar só libera depois de o gestor marcar a confirmação "Confirmo que esta ainda é a tabela oficial atual do banco…"; depois de publicar, a tela mostra "Validade confirmada por [nome] em [data e hora]".
    - Com `consult_liberacred` desligada, a MarIAna continua usando o texto antigo do prompt: publicar não muda o atendimento.
 3. Teste das respostas da MarIAna no Playground. O Playground monta o prompt a partir do **rascunho** (`agent_configs`) e usa as chaves do rascunho.
    - `P1-playground-consorcio-rascunho.sql`: põe o texto A e liga `consult_consorcio` **só no rascunho**. Ele recusa se a etapa A já estiver no ar. O agente publicado e as FAQs não mudam.

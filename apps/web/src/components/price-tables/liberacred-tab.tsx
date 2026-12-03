@@ -13,7 +13,7 @@ import {
   listLiberaCred, type LiberaCredTable,
 } from "@/lib/price-tables";
 import { LiberaCredReview } from "./liberacred-review";
-import { ValidityNote } from "./liberacred-validity";
+import { ValidityConfirmationRecord, ValidityDates, ValidityNote } from "./liberacred-validity";
 
 const STATUS: Record<LiberaCredTable["status"], string> = { draft: "Rascunho", published: "Vigente", archived: "Arquivada" };
 
@@ -121,7 +121,9 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
                 <p>
                   <strong>{t.programa}</strong>: tabela de {formatDateBR(t.vigente_em)} · publicada em {formatDateTimeBR(t.published_at)} · {countModelos(t.rows)} modelos
                 </p>
+                <ValidityDates vigenteEm={t.vigente_em} createdAt={t.created_at} maxAgeDays={maxAgeDays} />
                 <ValidityNote vigenteEm={t.vigente_em} createdAt={t.created_at} maxAgeDays={maxAgeDays} />
+                <ValidityConfirmationRecord at={t.validity_confirmed_at} confirmation={t.validity_confirmation} />
               </div>
               <Button size="sm" variant="ghost" disabled={archivingId !== null} onClick={() => archive(t)}>
                 {archivingId === t.id ? "Arquivando…" : "Arquivar"}
@@ -152,6 +154,7 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
           organizationId={organizationId}
           table={reviewing}
           published={published}
+          allTables={tables}
           onChanged={(saved) => setTables((cur) => cur?.map((t) => (t.id === saved.id ? saved : t)) ?? cur)}
           onPublished={() => { setReviewId(null); load(); }}
           onClose={() => setReviewId(null)}
@@ -163,9 +166,15 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
         <CardContent className="space-y-1 text-sm">
           {history.length === 0 && <p className="text-muted-foreground">Sem versões anteriores.</p>}
           {history.map((t) => (
-            <div key={t.id} className="flex items-center gap-2">
-              <Badge variant={t.status === "published" ? "tonal" : "secondary"}>{STATUS[t.status]}</Badge>
-              <span>{t.programa} · {formatDateBR(t.vigente_em)}</span>
+            <div key={t.id} className="space-y-0.5">
+              <div className="flex items-center gap-2">
+                <Badge variant={t.status === "published" ? "tonal" : "secondary"}>{STATUS[t.status]}</Badge>
+                <span>{t.programa} · {formatDateBR(t.vigente_em)}</span>
+              </div>
+              <div className="text-xs">
+                <ValidityDates vigenteEm={t.vigente_em} createdAt={t.created_at} maxAgeDays={maxAgeDays} />
+                <ValidityConfirmationRecord at={t.validity_confirmed_at} confirmation={t.validity_confirmation} />
+              </div>
             </div>
           ))}
         </CardContent>

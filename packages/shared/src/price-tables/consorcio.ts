@@ -36,6 +36,11 @@ export interface ConsorcioQuoteItem {
 export interface ReducedQuoteItem extends ConsorcioQuoteItem {
   credito_ate_contemplacao: number;
   credito_cheio: number;
+  /**
+   * Proporção do crédito cheio que vale até a contemplação (ex.: 70 = 70%), calculada dos dois créditos devolvidos pelo
+   * site. Não é desconto: é a parte do crédito considerada até contemplar.
+   */
+  percentual_ate_contemplacao: number;
 }
 
 export type ConsorcioQuote =
@@ -73,7 +78,17 @@ export function isReducedCreditConfirmed(r: Pick<ColetaCredito, "valor_credito" 
 }
 
 export const DEFAULT_REDUCED_QUOTA_NOTICE =
-  "Atenção: esta é uma cota com parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao} (o crédito cheio do plano é {credito_cheio}). As condições depois da contemplação o consultor explica em detalhe.";
+  "Esta cota tem parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao}, que corresponde a {percentual_ate_contemplacao} do crédito cheio de {credito_cheio}. Depois da contemplação vale o crédito cheio, e as condições dessa fase o consultor explica em detalhe.";
+
+/** Percentual do crédito cheio considerado até a contemplação, com até 1 casa (26.600 de 38.000 → 70; 29.000 de 40.000 → 72,5). */
+export function reducedCreditPercent(creditoAteContemplacao: number, creditoCheio: number): number {
+  return Math.round((creditoAteContemplacao / creditoCheio) * 1000) / 10;
+}
+
+/** 70 → "70%"; 72.5 → "72,5%". */
+export function formatPercentBR(n: number): string {
+  return `${new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 1 }).format(n)}%`;
+}
 
 export function normalizeModelText(s: string): string {
   return s
@@ -179,7 +194,8 @@ export function renderReducedNotice(
 ): string {
   return template
     .replaceAll("{credito_ate_contemplacao}", formatBRL(v.credito_ate_contemplacao))
-    .replaceAll("{credito_cheio}", formatBRL(v.credito_cheio));
+    .replaceAll("{credito_cheio}", formatBRL(v.credito_cheio))
+    .replaceAll("{percentual_ate_contemplacao}", formatPercentBR(reducedCreditPercent(v.credito_ate_contemplacao, v.credito_cheio)));
 }
 
 export function formatColetaLabel(coletadoEmISO: string): string {
@@ -279,6 +295,7 @@ function toReduced(r: ColetaCredito): ReducedQuoteItem {
     valor_credito: ateContemplacao,
     credito_ate_contemplacao: ateContemplacao,
     credito_cheio: r.valor_credito,
+    percentual_ate_contemplacao: reducedCreditPercent(ateContemplacao, r.valor_credito),
   };
 }
 

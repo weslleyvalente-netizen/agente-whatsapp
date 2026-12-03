@@ -5,6 +5,7 @@ import {
   isRealISODate,
   liberaCredTableValidUntil,
   liberaCredUploadDate,
+  liberaCredValidityCheck,
   resolveLiberaCredCadenceStage,
 } from "./libera-cred-resumption-helpers.js";
 
@@ -155,5 +156,57 @@ describe("isLiberaCredTableExpired (validade conta do envio da tabela ao CRM)", 
   it("liberaCredTableValidUntil soma o limite ao dia do envio", () => {
     expect(liberaCredTableValidUntil("2026-12-03", 30)).toBe("2027-01-02");
     expect(liberaCredTableValidUntil("2026-12-20", 30)).toBe("2027-01-19");
+  });
+});
+
+describe("liberaCredValidityCheck (confirmação do gestor antes de publicar)", () => {
+  const P = "Libera Cred Yamaha 0 km";
+  const draft = (vig: string | null, createdAt = "2026-12-03T14:00:00Z") => ({ id: "novo", programa: P, vigente_em: vig, created_at: createdAt });
+
+  it("tabela de 23/09 enviada em 03/12: exige confirmação e mostra as três datas", () => {
+    const c = liberaCredValidityCheck(draft("2026-09-23"), [], 30);
+    expect(c).toMatchObject({ vigente_em: "2026-09-23", enviada_em: "2026-12-03", vale_ate: "2027-01-02" });
+    expect(c.motivos.map((m) => m.id)).toEqual(["vigencia-antiga"]);
+    expect(c.motivos[0]!.message).toBe("A vigência do documento (23/09/2026) tem mais de 30 dias na data do envio (03/12/2026).");
+  });
+
+  it("vigência com até 30 dias no envio e sem tabela anterior: não exige confirmação", () => {
+    expect(liberaCredValidityCheck(draft("2026-11-03"), [], 30).motivos).toEqual([]);
+    expect(liberaCredValidityCheck(draft("2026-11-02"), [], 30).motivos.map((m) => m.id)).toEqual(["vigencia-antiga"]);
+  });
+
+  it("reenvio do mesmo documento (mesmo programa e vigência já publicada ou arquivada): exige confirmação", () => {
+    const antiga = { id: "a", programa: P, status: "archived", vigente_em: "2026-11-20", created_at: "2026-11-21T13:00:00Z" };
+    const c = liberaCredValidityCheck(draft("2026-11-20"), [antiga], 30);
+    expect(c.motivos.map((m) => m.id)).toEqual(["reenvio"]);
+    expect(c.motivos[0]!.message).toContain("enviada em 21/11/2026");
+    expect(c.motivos[0]!.message).toContain("nova contagem de 30 dias a partir de 03/12/2026");
+    expect(liberaCredValidityCheck(draft("2026-11-20"), [{ ...antiga, status: "published" }], 30).motivos.map((m) => m.id)).toEqual(["reenvio"]);
+  });
+
+  it("PDF antigo reenviado: os dois motivos", () => {
+    const antiga = { id: "a", programa: P, status: "published", vigente_em: "2026-09-23", created_at: "2026-12-01T13:00:00Z" };
+    expect(liberaCredValidityCheck(draft("2026-09-23"), [antiga], 30).motivos.map((m) => m.id)).toEqual(["vigencia-antiga", "reenvio"]);
+  });
+
+  it("não conta como reenvio: rascunho, outro programa, outra vigência ou a própria tabela", () => {
+    const others = [
+      { id: "r", programa: P, status: "draft", vigente_em: "2026-11-20", created_at: "2026-11-21T13:00:00Z" },
+      { id: "o", programa: "Outro", status: "published", vigente_em: "2026-11-20", created_at: "2026-11-21T13:00:00Z" },
+      { id: "v", programa: P, status: "published", vigente_em: "2026-11-01", created_at: "2026-11-02T13:00:00Z" },
+      { id: "novo", programa: P, status: "published", vigente_em: "2026-11-20", created_at: "2026-12-03T14:00:00Z" },
+    ];
+    expect(liberaCredValidityCheck(draft("2026-11-20"), others, 30).motivos).toEqual([]);
+  });
+
+  it("dia do envio em horário de Brasília (02/12 às 23:30 BRT = 03/12 02:30 UTC)", () => {
+    const c = liberaCredValidityCheck(draft("2026-11-02", "2026-12-03T02:30:00Z"), [], 30);
+    expect(c.enviada_em).toBe("2026-12-02");
+    expect(c.motivos).toEqual([]);
+  });
+
+  it("sem vigência válida: nenhuma confirmação (a tabela nem vale)", () => {
+    expect(liberaCredValidityCheck(draft(null), [], 30).motivos).toEqual([]);
+    expect(liberaCredValidityCheck(draft("2026-02-31"), [], 30).motivos).toEqual([]);
   });
 });

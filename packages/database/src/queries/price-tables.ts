@@ -6,6 +6,7 @@ import {
   type LiberaCredDraftUpdate,
   type LiberaCredFlag,
   type LiberaCredRow,
+  type LiberaCredValidityConfirmation,
   type PriceTableSettings,
 } from "@aula-agente/shared";
 
@@ -100,12 +101,16 @@ export interface LiberaCredTable {
   extraction_flags: LiberaCredFlag[];
   acknowledged_flags: string[];
   published_at: string | null;
+  /** Confirmação de validade feita ao publicar (null quando não foi exigida). */
+  validity_confirmed_by: string | null;
+  validity_confirmed_at: string | null;
+  validity_confirmation: LiberaCredValidityConfirmation | null;
   created_at: string;
   rows: LiberaCredRow[];
 }
 
 const TABLE_SELECT =
-  "id, programa, status, vigente_em, conditions_text, source_pdf_path, extraction_flags, acknowledged_flags, published_at, created_at, liberacred_rows(modelo, valor_base, entrada_pct, valor_entrada, parcelas, ordem)";
+  "id, programa, status, vigente_em, conditions_text, source_pdf_path, extraction_flags, acknowledged_flags, published_at, validity_confirmed_by, validity_confirmed_at, validity_confirmation, created_at, liberacred_rows(modelo, valor_base, entrada_pct, valor_entrada, parcelas, ordem)";
 
 function num(v: unknown): number | null {
   return v == null ? null : Number(v);
@@ -122,7 +127,15 @@ function toTable(row: any): LiberaCredTable {
       valor_entrada: num(r.valor_entrada),
       parcelas: Object.fromEntries(Object.entries(r.parcelas ?? {}).map(([k, v]) => [k, Number(v)])),
     }));
-  return { ...rest, extraction_flags: rest.extraction_flags ?? [], acknowledged_flags: rest.acknowledged_flags ?? [], rows } as LiberaCredTable;
+  return {
+    ...rest,
+    extraction_flags: rest.extraction_flags ?? [],
+    acknowledged_flags: rest.acknowledged_flags ?? [],
+    validity_confirmed_by: rest.validity_confirmed_by ?? null,
+    validity_confirmed_at: rest.validity_confirmed_at ?? null,
+    validity_confirmation: rest.validity_confirmation ?? null,
+    rows,
+  } as LiberaCredTable;
 }
 
 export async function listLiberaCredTables(db: SupabaseClient, orgId: string): Promise<LiberaCredTable[]> {
@@ -194,8 +207,15 @@ export async function replaceLiberaCredDraft(
   return mustGetTable(db, orgId, id);
 }
 
-export async function publishLiberaCredTable(db: SupabaseClient, orgId: string, id: string, userId: string): Promise<LiberaCredTable> {
-  const { error } = await db.rpc("publish_liberacred_table", { p_org: orgId, p_table: id, p_user: userId });
+/** `confirmation`: confirmação de validade feita por `userId` neste ato (null quando não foi exigida); o banco grava quem e quando. */
+export async function publishLiberaCredTable(
+  db: SupabaseClient,
+  orgId: string,
+  id: string,
+  userId: string,
+  confirmation: LiberaCredValidityConfirmation | null = null,
+): Promise<LiberaCredTable> {
+  const { error } = await db.rpc("publish_liberacred_table", { p_org: orgId, p_table: id, p_user: userId, p_validity_confirmation: confirmation });
   if (error) throw error;
   return mustGetTable(db, orgId, id);
 }

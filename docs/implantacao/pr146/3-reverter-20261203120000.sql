@@ -25,7 +25,7 @@ END
 $trava$;
 
 DROP FUNCTION IF EXISTS public.record_consorcio_unmatched(uuid, text);
-DROP FUNCTION IF EXISTS public.publish_liberacred_table(uuid, uuid, uuid);
+DROP FUNCTION IF EXISTS public.publish_liberacred_table(uuid, uuid, uuid, jsonb);
 DROP FUNCTION IF EXISTS public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid);
 DROP FUNCTION IF EXISTS public.replace_liberacred_draft(uuid, uuid, text, date, text, jsonb, text[], jsonb);
 

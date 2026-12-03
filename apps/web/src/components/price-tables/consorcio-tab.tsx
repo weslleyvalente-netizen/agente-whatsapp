@@ -168,7 +168,7 @@ function SettingsCard({ organizationId, settings, onSaved }: { organizationId: s
           <Label htmlFor="reduced-notice">Aviso da cota com parcela reduzida</Label>
           <Textarea id="reduced-notice" rows={4} value={notice} onChange={(e) => setNotice(e.target.value)} />
           <p className="text-xs text-muted-foreground">
-            Marcadores: <code>{"{credito_ate_contemplacao}"}</code> vira o crédito considerado até a contemplação e <code>{"{credito_cheio}"}</code> vira o crédito cheio do plano (em R$).
+            Marcadores: <code>{"{credito_ate_contemplacao}"}</code> vira o crédito considerado até a contemplação e <code>{"{credito_cheio}"}</code> vira o crédito cheio do plano (em R$); <code>{"{percentual_ate_contemplacao}"}</code> (opcional) vira a parte do crédito cheio que vale até a contemplação (ex.: 70%), calculada pelos dois créditos.
           </p>
           <Button size="sm" variant="ghost" onClick={() => setNotice(DEFAULT_REDUCED_QUOTA_NOTICE)}>Restaurar texto padrão</Button>
         </div>

@@ -7,12 +7,12 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import type { LiberaCredDraftUpdate, LiberaCredFlag } from "@aula-agente/shared";
+import { liberaCredValidityCheck, type LiberaCredDraftUpdate, type LiberaCredFlag } from "@aula-agente/shared";
 import {
-  canPublish, errMsg, formatDecimalBR, getTablePdfUrl, parseDecimal, programaWarning, publishBlockers, publishDraft, saveDraft,
+  canPublish, errMsg, formatDateBR, formatDecimalBR, getTablePdfUrl, parseDecimal, programaWarning, publishBlockers, publishDraft, saveDraft,
   type LiberaCredTable,
 } from "@/lib/price-tables";
-import { ValidityNote } from "./liberacred-validity";
+import { ValidityDates, ValidityNote } from "./liberacred-validity";
 import { LiberaCredGrid, type RowForm } from "./liberacred-grid";
 
 const toForm = (t: LiberaCredTable): RowForm[] =>
@@ -30,16 +30,18 @@ const prazosOf = (rows: RowForm[], extra: string[]) =>
 interface Props {
   organizationId: string;
   table: LiberaCredTable;
-  /** Limite de validade (dias contados da vigência) usado pela MarIAna. */
+  /** Limite de validade (dias contados do envio da tabela ao CRM) usado pela MarIAna. */
   maxAgeDays?: number;
   /** Tabelas vigentes agora, para sugerir o programa e avisar quando esta vai ficar vigente junto. */
   published: LiberaCredTable[];
+  /** Todas as tabelas (vigentes e arquivadas), para detectar reenvio da mesma vigência. */
+  allTables?: LiberaCredTable[];
   onChanged: (t: LiberaCredTable) => void;
   onPublished: () => void;
   onClose: () => void;
 }
 
-export function LiberaCredReview({ organizationId, table, published, maxAgeDays = 30, onChanged, onPublished, onClose }: Props) {
+export function LiberaCredReview({ organizationId, table, published, allTables = published, maxAgeDays = 30, onChanged, onPublished, onClose }: Props) {
   const [rows, setRows] = useState<RowForm[]>(() => toForm(table));
   const [extraPrazos, setExtraPrazos] = useState<string[]>([]);
   const [conditions, setConditions] = useState(table.conditions_text);
@@ -48,6 +50,7 @@ export function LiberaCredReview({ organizationId, table, published, maxAgeDays 
   const [dirty, setDirty] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [validadeConfirmada, setValidadeConfirmada] = useState(false);
 
   useEffect(() => {
     if (!table.source_pdf_path) return;
@@ -59,6 +62,11 @@ export function LiberaCredReview({ organizationId, table, published, maxAgeDays 
   const prazos = useMemo(() => prazosOf(rows, extraPrazos), [rows, extraPrazos]);
   const acknowledged = useMemo(() => new Set(table.acknowledged_flags), [table.acknowledged_flags]);
   const blockers = publishBlockers(table);
+  // Vigência antiga ou reenvio da mesma vigência: publicar exige a confirmação explícita do gestor (sobre o que está salvo).
+  const validade = liberaCredValidityCheck(table, allTables, maxAgeDays);
+  const precisaConfirmar = validade.motivos.length > 0;
+  const motivosKey = validade.motivos.map((m) => m.id).join("|");
+  useEffect(() => { setValidadeConfirmada(false); }, [table.vigente_em, table.programa, motivosKey]);
   const warnPrograma = programaWarning(programa, published);
   const edit = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); };
 
@@ -112,7 +120,7 @@ export function LiberaCredReview({ organizationId, table, published, maxAgeDays 
   async function publish() {
     setBusy(true);
     try {
-      await publishDraft(organizationId, table.id);
+      await publishDraft(organizationId, table.id, precisaConfirmar && validadeConfirmada);
       toast.success("Tabela publicada.");
       onPublished();
     } catch (e) {
@@ -152,7 +160,7 @@ export function LiberaCredReview({ organizationId, table, published, maxAgeDays 
                 </datalist>
                 <p className="text-xs text-muted-foreground">Use o mesmo nome da tabela vigente para substituí-la ao publicar.</p>
               </div>
-              <div className="space-y-1"><Label htmlFor="lc-vigente">Vigente em</Label><Input id="lc-vigente" type="date" value={vigente} onChange={(e) => edit(setVigente)(e.target.value)} />{vigente && <div className="text-xs"><ValidityNote vigenteEm={vigente} createdAt={table.created_at} maxAgeDays={maxAgeDays} /></div>}</div>
+              <div className="space-y-1"><Label htmlFor="lc-vigente">Vigente em</Label><Input id="lc-vigente" type="date" value={vigente} onChange={(e) => edit(setVigente)(e.target.value)} />{vigente && <div className="text-xs"><ValidityDates vigenteEm={vigente} createdAt={table.created_at} maxAgeDays={maxAgeDays} /><ValidityNote vigenteEm={vigente} createdAt={table.created_at} maxAgeDays={maxAgeDays} /></div>}</div>
             </div>
             <LiberaCredGrid rows={rows} prazos={prazos} flags={rowFlags} acknowledged={acknowledged} disabled={busy} onChange={edit(setRows)} onAddPrazo={addPrazo} />
           </div>
@@ -181,11 +189,24 @@ export function LiberaCredReview({ organizationId, table, published, maxAgeDays 
 
         {warnPrograma && <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm dark:bg-amber-950/30" role="status">{warnPrograma}</p>}
 
+        {precisaConfirmar && (
+          <div className="space-y-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm dark:bg-amber-950/30" role="status">
+            <p className="font-medium">Confirmação de validade antes de publicar</p>
+            {validade.motivos.map((m) => <p key={m.id}>{m.message}</p>)}
+            <ValidityDates vigenteEm={table.vigente_em} createdAt={table.created_at} maxAgeDays={maxAgeDays} />
+            <label className="flex items-start gap-3">
+              <input type="checkbox" className="mt-1 size-4 shrink-0" checked={validadeConfirmada} disabled={busy || dirty} onChange={(e) => setValidadeConfirmada(e.target.checked)} />
+              <span>Confirmo que esta ainda é a tabela oficial atual do banco e que a MarIAna pode cotar por ela até {formatDateBR(validade.vale_ate)}.</span>
+            </label>
+            <p className="text-xs text-muted-foreground">Fica registrado quem confirmou, quando e qual tabela.</p>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-end gap-2">
           {dirty && <span className="text-sm text-amber-600">Alterações não salvas: salve para refazer as conferências.</span>}
           {!dirty && blockers.length > 0 && <span className="text-sm text-muted-foreground">Para publicar: {blockers.join(" ")}</span>}
           <Button variant="outline" disabled={busy || !dirty} onClick={() => save()}>Salvar e conferir</Button>
-          <Button disabled={busy || dirty || !canPublish(table)} onClick={publish}>Publicar</Button>
+          <Button disabled={busy || dirty || !canPublish(table) || (precisaConfirmar && !validadeConfirmada)} onClick={publish}>Publicar</Button>
         </div>
       </CardContent>
     </Card>

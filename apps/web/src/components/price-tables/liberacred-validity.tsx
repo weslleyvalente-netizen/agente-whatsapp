@@ -1,5 +1,5 @@
-import { toISODateInTimeZone } from "@aula-agente/shared";
-import { formatDateBR, liberaCredValidity } from "@/lib/price-tables";
+import { liberaCredTableValidUntil, liberaCredUploadDate, toISODateInTimeZone, type LiberaCredValidityConfirmation } from "@aula-agente/shared";
+import { formatDateBR, formatDateTimeBR, liberaCredValidity } from "@/lib/price-tables";
 
 /** Validade para a MarIAna: conta do dia em que a tabela foi enviada ao CRM; publicar não renova. */
 export function ValidityNote({
@@ -38,4 +38,25 @@ export function ValidityNote({
     );
   }
   return <p className="text-muted-foreground">Vale para a MarIAna até {formatDateBR(v.until)} ({maxAgeDays} dias contados do envio da tabela).</p>;
+}
+
+/** As três datas que definem a validade: a do documento, a do envio ao CRM e a de expiração para a MarIAna. */
+export function ValidityDates({ vigenteEm, createdAt, maxAgeDays }: { vigenteEm: string | null; createdAt: string | null; maxAgeDays: number }) {
+  const enviada = liberaCredUploadDate(createdAt);
+  const expira = enviada ? liberaCredTableValidUntil(enviada, maxAgeDays) : null;
+  return (
+    <p className="text-muted-foreground">
+      Data do documento (vigência): {formatDateBR(vigenteEm)} · Enviada ao CRM em: {formatDateBR(enviada)} · Expiração: vale para a MarIAna até {formatDateBR(expira)}
+    </p>
+  );
+}
+
+/** Registro da confirmação de validade feita ao publicar: quem, quando e o que foi confirmado. */
+export function ValidityConfirmationRecord({ at, confirmation }: { at: string | null | undefined; confirmation: LiberaCredValidityConfirmation | null | undefined }) {
+  if (!confirmation) return null;
+  return (
+    <p className="text-muted-foreground">
+      Validade confirmada por {confirmation.confirmado_por_nome} em {formatDateTimeBR(at ?? null)}: tabela com vigência de {formatDateBR(confirmation.vigente_em)}, enviada em {formatDateBR(confirmation.enviada_em)}, válida até {formatDateBR(confirmation.vale_ate)}. Motivo: {confirmation.motivos.map((m) => m.message).join(" ")}
+    </p>
+  );
 }

@@ -165,6 +165,8 @@ describe("consultarConsorcio tool", () => {
     expect(red.parcela_reduzida_ate_contemplacao.aviso).toContain("R$ 26.600,00");
     expect(red.parcela_reduzida_ate_contemplacao.itens[0].credito_ate_contemplacao_fmt).toBe("R$ 26.600,00");
     expect(red.parcela_reduzida_ate_contemplacao.itens[0].credito_cheio_fmt).toBe("R$ 38.000,00");
+    expect(red.parcela_reduzida_ate_contemplacao.itens[0].percentual_ate_contemplacao_fmt).toBe("70%");
+    expect(red.parcela_reduzida_ate_contemplacao.aviso).toContain("que corresponde a 70% do crédito cheio de R$ 38.000,00");
   });
 
   it("cota reduzida: sem campo genérico de crédito, só credito_ate_contemplacao e credito_cheio com nome explícito", async () => {
@@ -184,6 +186,15 @@ describe("consultarConsorcio tool", () => {
     expect(d).toContain("Nunca apresente o crédito cheio como disponível antes da contemplação");
     expect(d).toContain("modelos_possiveis");
     expect(d).toContain("Se o status for `requer_consultor`, NÃO informe nenhum valor");
+  });
+
+  it("descrição: percentual é a parte do crédito até a contemplação (nunca desconto) e nunca inventa a parcela depois", () => {
+    const d = createConsultConsorcioTool({ organizationId: "org" }).description!;
+    expect(d).toContain("percentual_ate_contemplacao_fmt");
+    expect(d).toContain("nunca o apresente como desconto");
+    expect(d).toContain("Isso não é plano de crédito parcial nem 110% TOP");
+    expect(d).toContain("Nunca calcule, estime nem informe a parcela depois da contemplação");
+    expect(d).toContain("comercial, natural e objetiva");
   });
 
   it("modelo com cota reduzida sem crédito confirmado: sai sem nenhum valor", async () => {

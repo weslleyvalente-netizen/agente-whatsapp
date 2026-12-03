@@ -15,6 +15,7 @@ import type {
   LiberaCredDraftUpdate,
   LiberaCredFlag,
   LiberaCredRow,
+  LiberaCredValidityConfirmation,
   PriceTableSettings,
 } from "@aula-agente/shared";
 
@@ -30,6 +31,9 @@ export interface LiberaCredTable {
   extraction_flags: LiberaCredFlag[];
   acknowledged_flags: string[];
   published_at: string | null;
+  validity_confirmed_by?: string | null;
+  validity_confirmed_at?: string | null;
+  validity_confirmation?: LiberaCredValidityConfirmation | null;
   created_at: string;
   rows: LiberaCredRow[];
 }
@@ -205,7 +209,9 @@ export function importLiberaCredPdf(org: string, file: File): Promise<LiberaCred
 export const createManualDraft = (org: string, programa: string): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/drafts`, json("POST", { programa }));
 export const saveDraft = (org: string, id: string, body: LiberaCredDraftUpdate): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/drafts/${id}`, json("PUT", body));
 export const archiveTable = (org: string, id: string): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/${id}/archive`, { method: "POST" });
-export const publishDraft = (org: string, id: string): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/drafts/${id}/publish`, { method: "POST" });
+/** `confirmarValidade`: confirmação explícita do gestor (exigida para vigência antiga ou reenvio da mesma vigência). */
+export const publishDraft = (org: string, id: string, confirmarValidade = false): Promise<LiberaCredTable> =>
+  apiFetch(`${base(org)}/liberacred/drafts/${id}/publish`, json("POST", { confirmar_validade: confirmarValidade }));
 export const getTablePdfUrl = (org: string, id: string): Promise<{ url: string }> => apiFetch(`${base(org)}/liberacred/${id}/pdf`);
 
 export const errMsg = (e: unknown, fallback = "Não foi possível concluir. Tente de novo."): string => (e instanceof Error && e.message ? e.message : fallback);

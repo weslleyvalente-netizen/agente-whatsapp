@@ -11,7 +11,7 @@ const quote: ConsorcioQuote = {
   coleta: "coleta de 02/12 às 08:13",
   itens: [],
   menor_parcela: null,
-  parcela_reduzida_ate_contemplacao: { aviso: "aviso", itens: [{ ...item, credito_ate_contemplacao: 26600, credito_cheio: 38000 }] },
+  parcela_reduzida_ate_contemplacao: { aviso: "aviso", itens: [{ ...item, credito_ate_contemplacao: 26600, credito_cheio: 38000, percentual_ate_contemplacao: 70 }] },
   observacao: null,
 };
 
