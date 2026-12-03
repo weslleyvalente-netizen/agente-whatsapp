@@ -18,6 +18,7 @@ const table = {
   rows: [
     { modelo: "FZ25 FAZER ABS", valor_base: 22382.7, entrada_pct: 40, valor_entrada: 8952.66, parcelas: { "12": 946.64, "18": 700.1 } },
     { modelo: "FACTOR 150 ED", valor_base: 15000, entrada_pct: 30, valor_entrada: 4500, parcelas: { "12": 700 } },
+    { modelo: "MT-03", valor_base: 35000, entrada_pct: 30, valor_entrada: 10500, parcelas: { "12": 2000 } },
   ],
 };
 const exec = (input: object) => (createConsultLiberaCredTool({ organizationId: "org" }).execute as any)(input, {});
@@ -48,11 +49,41 @@ describe("consultarLiberaCred", () => {
 
   it("sem modelo devolve todas as linhas", async () => {
     const r = await exec({});
-    expect(r.programas[0].linhas).toHaveLength(2);
+    expect(r.programas[0].linhas).toHaveLength(3);
   });
 
-  it("NMAX fora da tabela: modelo_fora_do_programa", async () => {
-    expect(await exec({ modelo: "NMAX" })).toEqual({ status: "modelo_fora_do_programa" });
+  it("mt03, mt 03 e MT-03 casam a linha MT-03", async () => {
+    for (const m of ["mt03", "mt 03", "MT-03", "Yamaha MT03 ABS"]) {
+      const r = await exec({ modelo: m });
+      expect(r.status).toBe("ok");
+      expect(r.programas[0].linhas.map((l: any) => l.modelo)).toEqual(["MT-03"]);
+    }
+  });
+
+  it("fz 25 junta letra e número e casa FZ25 FAZER ABS", async () => {
+    const r = await exec({ modelo: "fz 25" });
+    expect(r.programas[0].linhas.map((l: any) => l.modelo)).toEqual(["FZ25 FAZER ABS"]);
+  });
+
+  it("'fazer 250' não casa em silêncio com outro modelo: devolve a lista", async () => {
+    const r = await exec({ modelo: "fazer 250" });
+    expect(r).toEqual({
+      status: "modelo_nao_encontrado",
+      modelos_disponiveis: ["FZ25 FAZER ABS", "FACTOR 150 ED", "MT-03"],
+    });
+  });
+
+  it("modelo desconhecido: modelo_nao_encontrado com os modelos da tabela publicada (nunca 'fora do programa')", async () => {
+    const r = await exec({ modelo: "NMAX" });
+    expect(r.status).toBe("modelo_nao_encontrado");
+    expect(r.modelos_disponiveis).toEqual(["FZ25 FAZER ABS", "FACTOR 150 ED", "MT-03"]);
+    expect(JSON.stringify(r)).not.toContain("fora_do_programa");
+  });
+
+  it("descrição orienta a conferir modelos_disponiveis e não fala em 'fora do programa'", () => {
+    const d = createConsultLiberaCredTool({ organizationId: "org" }).description!;
+    expect(d).toContain("modelos_disponiveis");
+    expect(d).not.toContain("modelo_fora_do_programa");
   });
 
   it("sem tabela publicada: indisponivel", async () => {

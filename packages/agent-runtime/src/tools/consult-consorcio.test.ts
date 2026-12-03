@@ -19,7 +19,7 @@ vi.mock("@aula-agente/database", () => ({
 }));
 vi.mock("../price-tables/coleta-client.js", () => ({ getColetaSnapshot: mocks.getColetaSnapshot }));
 
-import { resolveConsorcioQuote, createConsultConsorcioTool } from "./consult-consorcio.js";
+import { resolveConsorcioQuote, createConsultConsorcioTool, sanitizeUnmatchedModelText } from "./consult-consorcio.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(readFileSync(join(here, "../../../shared/src/price-tables/__fixtures__/coleta-2026-12-02.json"), "utf8"));
@@ -94,6 +94,20 @@ describe("resolveConsorcioQuote", () => {
     const q: any = await resolveConsorcioQuote(db, "org", { modelo: "CG 160 Titan", prazo: 72 }, { recordUnmatched: true, snapshot: freshSnap() });
     expect(q.itens).toMatchObject([{ prazo: 75, parcela: 444.2 }]);
     expect(q.itens).toHaveLength(1);
+    expect(q.prazo_solicitado_disponivel).toBe(true);
+  });
+
+  it("prazo pedido sem prazo próximo: usa o disponível mais próximo e marca prazo_solicitado_disponivel false", async () => {
+    const q: any = await resolveConsorcioQuote(db, "org", { modelo: "CG 160 Titan", prazo: 200 }, { recordUnmatched: true, snapshot: freshSnap() });
+    const maior = Math.max(...rows.filter((r) => r.bem === "FZ15 FAZER ABS" && r.vagas > 0).map((r) => r.prazo_contratado));
+    expect(q.status).toBe("ok");
+    expect(q.itens.map((i: any) => i.prazo)).toEqual([maior]);
+    expect(q.prazo_solicitado_disponivel).toBe(false);
+  });
+
+  it("modelo sem regra com telefone: grava só o texto do modelo, sem a sequência de dígitos", async () => {
+    await resolveConsorcioQuote(db, "org", { modelo: "xmax 300 11 98765-4321" }, { recordUnmatched: true, snapshot: freshSnap() });
+    expect(mocks.recordUnmatchedConsorcioQuery).toHaveBeenCalledWith(db, "org", "xmax 300");
   });
 
   it("credito_desejado 38000 sem modelo: ok_multi com 3 opções, a primeira só reduzida", async () => {
@@ -102,6 +116,24 @@ describe("resolveConsorcioQuote", () => {
     expect(q.opcoes).toHaveLength(3);
     expect(q.opcoes[0].itens).toEqual([]);
     expect(q.opcoes[0].parcela_reduzida_ate_contemplacao.itens[0].credito_cheio).toBe(38000);
+  });
+});
+
+describe("sanitizeUnmatchedModelText", () => {
+  it("remove sequências de 5+ dígitos (com separadores) e mantém o número do modelo", () => {
+    expect(sanitizeUnmatchedModelText("xmax 300 11 98765-4321")).toBe("xmax 300");
+    expect(sanitizeUnmatchedModelText("Bros 160 (11) 98765.4321")).toBe("bros 160");
+    expect(sanitizeUnmatchedModelText("fan 9876 5432")).toBe("fan");
+    expect(sanitizeUnmatchedModelText("cpf 123.456.789-00 biz")).toBe("cpf biz");
+    expect(sanitizeUnmatchedModelText("11 98765 4321")).toBe("");
+    expect(sanitizeUnmatchedModelText("Biz 125")).toBe("biz 125");
+    expect(sanitizeUnmatchedModelText("MT-03")).toBe("mt 03");
+    expect(sanitizeUnmatchedModelText("nmax tel11987654321")).toBe("nmax tel");
+  });
+
+  it("texto que vira vazio depois da limpeza não é gravado", async () => {
+    await resolveConsorcioQuote(db, "org", { modelo: "11 98765-4321" }, { recordUnmatched: true, snapshot: freshSnap() });
+    expect(mocks.recordUnmatchedConsorcioQuery).not.toHaveBeenCalled();
   });
 });
 
@@ -126,6 +158,15 @@ describe("consultarConsorcio tool", () => {
     expect(red.parcela_reduzida_ate_contemplacao.aviso).toContain("R$ 26.600,00");
     expect(red.parcela_reduzida_ate_contemplacao.itens[0].credito_ate_contemplacao_fmt).toBe("R$ 26.600,00");
     expect(red.parcela_reduzida_ate_contemplacao.itens[0].credito_cheio_fmt).toBe("R$ 38.000,00");
+  });
+
+  it("cota reduzida: o campo genérico valor_credito(_fmt) é o crédito até a contemplação, nunca o cheio", async () => {
+    const r = await exec({ credito_desejado: 38000 });
+    for (const i of r.opcoes[0].parcela_reduzida_ate_contemplacao.itens) {
+      expect(i.valor_credito).toBe(i.credito_ate_contemplacao);
+      expect(i.valor_credito_fmt).toBe(i.credito_ate_contemplacao_fmt);
+    }
+    expect(r.opcoes[0].parcela_reduzida_ate_contemplacao.itens[0].valor_credito_fmt).toBe("R$ 26.600,00");
   });
 
   it("sandbox não grava consulta sem regra", async () => {

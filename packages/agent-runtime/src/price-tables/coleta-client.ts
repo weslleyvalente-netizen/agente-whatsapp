@@ -29,14 +29,21 @@ async function getJson(fetchImpl: typeof fetch, url: string, signal: AbortSignal
   return res.json();
 }
 
+const isPositive = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v > 0;
+
 // Allowlist: campos de lance (lance_medio_portal, historico_lance_livre...) nunca entram no snapshot.
-function pickColetaFields(r: Record<string, unknown>): ColetaCredito {
+// Linha com parcela, crédito ou prazo que não seja número > 0, ou vagas negativas/não numéricas, é descartada
+// (senão viraria "menor parcela R$ 0,00"). Vagas 0 fica: o bem aparece como sem vagas.
+// Crédito efetivo 0, negativo ou não numérico vira null (linha normal, não cota reduzida de R$ 0).
+function pickColetaFields(r: Record<string, unknown>): ColetaCredito | null {
+  if (!isPositive(r.parcela) || !isPositive(r.valor_credito) || !isPositive(r.prazo_contratado)) return null;
+  if (typeof r.vagas !== "number" || !Number.isFinite(r.vagas) || r.vagas < 0) return null;
   return {
     produto: r.produto,
     grupo: r.grupo,
     bem: r.bem,
     valor_credito: r.valor_credito,
-    valor_credito_efetivo: r.valor_credito_efetivo ?? null,
+    valor_credito_efetivo: isPositive(r.valor_credito_efetivo) ? r.valor_credito_efetivo : null,
     taxa_adm_pct: r.taxa_adm_pct,
     tipo_venda: r.tipo_venda,
     prazo_contratado: r.prazo_contratado,
@@ -74,7 +81,10 @@ export async function getColetaSnapshot(opts: { fetchImpl?: typeof fetch; now?: 
       creditos?: Record<string, unknown>[];
     };
     if (!body || typeof body.coletado_em !== "string" || !Array.isArray(body.creditos)) throw new Error("coleta.json inválido");
-    const rows = body.creditos.map(pickColetaFields);
+    const rows = body.creditos.flatMap((c) => {
+      const row = c && typeof c === "object" ? pickColetaFields(c) : null;
+      return row ? [row] : [];
+    });
     // Se o status aponta outra coleta que a do arquivo, só a do arquivo está provada pelas linhas.
     const provenSuccessAt = statusColetadoEm === body.coletado_em ? (lastSuccessAt ?? body.coletado_em) : body.coletado_em;
     cache = { coletadoEm: body.coletado_em, lastSuccessAt: provenSuccessAt, rows, fetchedAt: now };

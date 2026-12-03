@@ -88,6 +88,46 @@ describe("getColetaSnapshot", () => {
     expect(snap!.rows.length).toBe(fixture.creditos.length);
   });
 
+  it("descarta linhas com parcela, crédito, prazo ou vagas inválidos", async () => {
+    const base = fixture.creditos[0];
+    const bad = [
+      { ...base, parcela: 0 },
+      { ...base, parcela: "abc" },
+      { ...base, parcela: null },
+      { ...base, valor_credito: 0 },
+      { ...base, prazo_contratado: -1 },
+      { ...base, prazo_contratado: "60" },
+      { ...base, vagas: -2 },
+      { ...base, vagas: null },
+      { ...base, parcela: Number.NaN },
+    ];
+    const f = router({ status: () => json(status), coleta: () => json({ ...fixture, creditos: [...fixture.creditos, ...bad] }) });
+    const snap = await getColetaSnapshot({ fetchImpl: f });
+    expect(snap!.rows).toHaveLength(fixture.creditos.length);
+    for (const r of snap!.rows) {
+      expect(Number.isFinite(r.parcela) && r.parcela > 0).toBe(true);
+      expect(Number.isFinite(r.valor_credito) && r.valor_credito > 0).toBe(true);
+      expect(Number.isFinite(r.prazo_contratado) && r.prazo_contratado > 0).toBe(true);
+      expect(Number.isFinite(r.vagas) && r.vagas >= 0).toBe(true);
+    }
+  });
+
+  it("vagas 0 continua (bem sem vagas); efetivo 0 ou inválido vira linha normal", async () => {
+    const base = { ...fixture.creditos[0], bem: "TESTE", valor_credito_efetivo: null };
+    const extra = [
+      { ...base, grupo: "Z1", vagas: 0 },
+      { ...base, grupo: "Z2", valor_credito_efetivo: 0 },
+      { ...base, grupo: "Z3", valor_credito_efetivo: "x" },
+      { ...base, grupo: "Z4", valor_credito_efetivo: -5 },
+    ];
+    const f = router({ status: () => json(status), coleta: () => json({ ...fixture, creditos: [...fixture.creditos, ...extra] }) });
+    const snap = await getColetaSnapshot({ fetchImpl: f });
+    const mine = snap!.rows.filter((r) => r.bem === "TESTE");
+    expect(mine.map((r) => r.grupo)).toEqual(["Z1", "Z2", "Z3", "Z4"]);
+    expect(mine.find((r) => r.grupo === "Z1")!.vagas).toBe(0);
+    for (const g of ["Z2", "Z3", "Z4"]) expect(mine.find((r) => r.grupo === g)!.valor_credito_efetivo).toBeNull();
+  });
+
   it("primeira chamada com fetch que rejeita devolve null", async () => {
     const f = vi.fn(async () => {
       throw new DOMException("timeout", "TimeoutError");
