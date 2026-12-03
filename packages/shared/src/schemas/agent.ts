@@ -20,6 +20,8 @@ export const toolsConfigSchema = z.object({
   // so a future change to the windows can't update one and silently miss
   // the other.
   followup_automatico: followupAutomaticoConfigSchema.default(DEFAULT_FOLLOWUP_AUTOMATICO),
+  consult_consorcio: z.boolean().default(false),
+  consult_liberacred: z.boolean().default(false),
   audio_replies: z.boolean().default(false),
   audio_voice: z.string().default("alloy"),
 });

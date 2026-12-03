@@ -26,6 +26,12 @@ describe("followupAutomaticoConfigSchema", () => {
 });
 
 describe("toolsConfigSchema", () => {
+  it("consult_consorcio e consult_liberacred são false por padrão", () => {
+    const result = toolsConfigSchema.parse({});
+    expect(result.consult_consorcio).toBe(false);
+    expect(result.consult_liberacred).toBe(false);
+  });
+
   it("fills in followup_automatico when the key is absent (legacy rows)", () => {
     const result = toolsConfigSchema.parse({
       search_knowledge: true,
