@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { getColetaSnapshot, __resetColetaCacheForTests } from "./coleta-client.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const fixture = JSON.parse(readFileSync(join(here, "coleta-fixture.json"), "utf8"));
+const fixture = JSON.parse(readFileSync(join(here, "../../../shared/src/price-tables/__fixtures__/coleta-2026-12-02.json"), "utf8"));
 const withHistory = {
   ...fixture,
   creditos: fixture.creditos.map((c: object) => ({ ...c, historico_lance_livre: [{ x: 1 }] })),
@@ -38,6 +38,29 @@ describe("getColetaSnapshot", () => {
     expect(snap!.lastSuccessAt).toBe(status.last_success_at);
     expect(snap!.rows).toHaveLength(fixture.creditos.length);
     expect(snap!.rows.every((r) => !("historico_lance_livre" in r))).toBe(true);
+  });
+
+  it("linhas só trazem campos de ColetaCredito (sem lance)", async () => {
+    const f = router({ status: () => json(status), coleta: () => json(withHistory) });
+    const snap = await getColetaSnapshot({ fetchImpl: f });
+    for (const r of snap!.rows) {
+      expect(r).not.toHaveProperty("lance_medio_portal");
+      expect(r).not.toHaveProperty("lance_min_ultimas_6_pct");
+      expect(r).not.toHaveProperty("historico_lance_livre");
+    }
+    expect(Object.keys(snap!.rows[0]!).sort()).toEqual(
+      ["bem","grupo","parcela","prazo_contratado","produto","taxa_adm_pct","tipo_venda","vagas","valor_credito","valor_credito_efetivo"],
+    );
+  });
+
+  it("status mais novo que o arquivo: lastSuccessAt não passa do coletado_em do arquivo", async () => {
+    const f = router({
+      status: () => json({ coletado_em: "2026-12-03T11:00:00+00:00", last_success_at: "2026-12-03T11:05:00+00:00" }),
+      coleta: () => json(fixture),
+    });
+    const snap = await getColetaSnapshot({ fetchImpl: f });
+    expect(snap!.coletadoEm).toBe(fixture.coletado_em);
+    expect(snap!.lastSuccessAt).toBe(fixture.coletado_em);
   });
 
   it("lastSuccessAt cai para coletado_em quando o status não traz last_success_at", async () => {

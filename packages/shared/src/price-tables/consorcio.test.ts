@@ -47,7 +47,7 @@ describe("buildConsorcioQuote", () => {
   it("FZ15 sem TOP (equivalente da CG 160 Titan)", () => {
     const q = ok(buildConsorcioQuote(rows, "FZ15 FAZER ABS", opts));
     expect(q.itens.find((i) => i.prazo === 60)!.parcela).toBe(530.73);
-    expect(q.menor_parcela.valor_credito).toBe(24319);
+    expect(q.menor_parcela!.valor_credito).toBe(24319);
   });
 
   it("MT-03 tem 36/47/60/72 e não 80", () => {
@@ -58,6 +58,7 @@ describe("buildConsorcioQuote", () => {
   it("cota reduzida vai para bloco separado com aviso preenchido", () => {
     const q = ok(buildConsorcioQuote(rows, "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)", { ...opts, targets: [] }));
     expect(q.itens).toEqual([]);
+    expect(q.menor_parcela).toBeNull();
     expect(q.parcela_reduzida_ate_contemplacao!.itens[0]).toMatchObject({
       prazo: 60,
       parcela: 555.62,

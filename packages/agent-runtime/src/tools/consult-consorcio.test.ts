@@ -22,7 +22,7 @@ vi.mock("../price-tables/coleta-client.js", () => ({ getColetaSnapshot: mocks.ge
 import { resolveConsorcioQuote, createConsultConsorcioTool } from "./consult-consorcio.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const fixture = JSON.parse(readFileSync(join(here, "../price-tables/coleta-fixture.json"), "utf8"));
+const fixture = JSON.parse(readFileSync(join(here, "../../../shared/src/price-tables/__fixtures__/coleta-2026-12-02.json"), "utf8"));
 const rows = fixture.creditos as ColetaCredito[];
 
 const rule: ConsorcioRule = {
@@ -81,6 +81,21 @@ describe("resolveConsorcioQuote", () => {
     expect(q).toEqual({ status: "indisponivel" });
   });
 
+  it("falha ao gravar consulta sem regra não muda a resposta", async () => {
+    mocks.recordUnmatchedConsorcioQuery.mockRejectedValue(new Error("rpc down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const q = await resolveConsorcioQuote(db, "org", { modelo: "Bros 160" }, { recordUnmatched: true, snapshot: freshSnap() });
+    expect(q.status).toBe("sem_regra");
+    expect(spy.mock.calls.flat().join(" ")).not.toContain("bros");
+    spy.mockRestore();
+  });
+
+  it("prazo específico vira o único alvo (FZ15, 72 -> 75x 444.2)", async () => {
+    const q: any = await resolveConsorcioQuote(db, "org", { modelo: "CG 160 Titan", prazo: 72 }, { recordUnmatched: true, snapshot: freshSnap() });
+    expect(q.itens).toMatchObject([{ prazo: 75, parcela: 444.2 }]);
+    expect(q.itens).toHaveLength(1);
+  });
+
   it("credito_desejado 38000 sem modelo: ok_multi com 3 opções, a primeira só reduzida", async () => {
     const q: any = await resolveConsorcioQuote(db, "org", { credito_desejado: 38000 }, { recordUnmatched: true, snapshot: freshSnap() });
     expect(q.status).toBe("ok_multi");
@@ -101,6 +116,16 @@ describe("consultarConsorcio tool", () => {
     expect(i60.parcela_fmt).toBe("R$ 530,73");
     expect(i60.valor_credito_fmt).toMatch(/^R\$ [\d.]+,\d\d$/);
     expect(r.menor_parcela.parcela_fmt).toMatch(/^R\$ /);
+  });
+
+  it("cota reduzida: menor_parcela null, bloco reduzido formatado com aviso", async () => {
+    const r = await exec({ credito_desejado: 38000 });
+    expect(r.status).toBe("ok_multi");
+    const red = r.opcoes[0];
+    expect(red.menor_parcela).toBeNull();
+    expect(red.parcela_reduzida_ate_contemplacao.aviso).toContain("R$ 26.600,00");
+    expect(red.parcela_reduzida_ate_contemplacao.itens[0].credito_ate_contemplacao_fmt).toBe("R$ 26.600,00");
+    expect(red.parcela_reduzida_ate_contemplacao.itens[0].credito_cheio_fmt).toBe("R$ 38.000,00");
   });
 
   it("sandbox não grava consulta sem regra", async () => {

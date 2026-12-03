@@ -44,7 +44,7 @@ export type ConsorcioQuote =
       produto: string;
       coleta: string;
       itens: ConsorcioQuoteItem[];
-      menor_parcela: ConsorcioQuoteItem;
+      menor_parcela: ConsorcioQuoteItem | null;
       parcela_reduzida_ate_contemplacao: null | { aviso: string; itens: ReducedQuoteItem[] };
       observacao: string | null;
     }
@@ -206,7 +206,8 @@ export function buildConsorcioQuote(
       ? [...cheapestByPrazo(reduced).values()].sort((a, b) => a.prazo_contratado - b.prazo_contratado).map(toReduced)
       : reducedItens;
 
-  const menor_parcela: ConsorcioQuoteItem = normal.length > 0 ? toItem(cheapest(normal)) : toItem(cheapest(reduced));
+  // Cota reduzida nunca vira menor_parcela (o crédito cheio não vale até a contemplação).
+  const menor_parcela: ConsorcioQuoteItem | null = normal.length > 0 ? toItem(cheapest(normal)) : null;
 
   const parcela_reduzida_ate_contemplacao =
     reduced.length === 0

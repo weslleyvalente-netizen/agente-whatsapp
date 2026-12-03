@@ -28,7 +28,7 @@ export type ConsorcioResult = ConsorcioQuote | { status: "ok_multi"; coleta: str
 export async function resolveConsorcioQuote(
   db: SupabaseClient,
   orgId: string,
-  input: { modelo?: string; produto?: string; credito_desejado?: number },
+  input: { modelo?: string; produto?: string; credito_desejado?: number; prazo?: number },
   opts: { recordUnmatched: boolean; snapshot?: ColetaSnapshot | null },
 ): Promise<ConsorcioResult> {
   const snapshot = opts.snapshot === undefined ? await getColetaSnapshot() : opts.snapshot;
@@ -42,7 +42,7 @@ export async function resolveConsorcioQuote(
 
   const quote = (bem: string, produto: string, observacao: string | null) =>
     buildConsorcioQuote(snapshot.rows, bem, {
-      targets: settings.consorcio_prazos[produto] ?? [],
+      targets: input.prazo ? [input.prazo] : (settings.consorcio_prazos[produto] ?? []),
       toleranceMonths: TOLERANCE_MONTHS,
       reducedNotice: settings.reduced_quota_notice,
       coletaLabel,
@@ -54,7 +54,13 @@ export async function resolveConsorcioQuote(
     const rules = await listConsorcioRules(db, orgId, { activeOnly: true });
     const rule = matchConsorcioRule(rules, modelo);
     if (!rule) {
-      if (opts.recordUnmatched) await recordUnmatchedConsorcioQuery(db, orgId, normalizeModelText(modelo));
+      if (opts.recordUnmatched) {
+        try {
+          await recordUnmatchedConsorcioQuery(db, orgId, normalizeModelText(modelo));
+        } catch (err) {
+          console.error("[consultarConsorcio] falha ao registrar consulta sem regra:", err instanceof Error ? err.message : "erro");
+        }
+      }
       return { status: "sem_regra", coleta: coletaLabel };
     }
     return quote(rule.site_bem, rule.produto, rule.observacao);
@@ -82,7 +88,7 @@ function decorate(q: ConsorcioResult): unknown {
   return {
     ...q,
     itens: q.itens.map(withFmt),
-    menor_parcela: withFmt(q.menor_parcela),
+    menor_parcela: q.menor_parcela && withFmt(q.menor_parcela),
     parcela_reduzida_ate_contemplacao: q.parcela_reduzida_ate_contemplacao && {
       ...q.parcela_reduzida_ate_contemplacao,
       itens: q.parcela_reduzida_ate_contemplacao.itens.map((i) => ({
@@ -100,11 +106,12 @@ export function createConsultConsorcioTool(params: { organizationId: string; san
       "Consulta as parcelas de consórcio na coleta diária do site de grupos. Use SEMPRE que o cliente pedir valor, parcela ou crédito de consórcio. " +
       "Nunca informe valor de consórcio que não tenha vindo deste retorno, e cite sempre o campo `coleta` (ex.: \"coleta de 02/12 às 08:14\"). " +
       "Use os campos terminados em _fmt para falar valores. Se vier `parcela_reduzida_ate_contemplacao`, repasse o `aviso` ao cliente e nunca misture esses valores com os normais. " +
-      "Passe `modelo` para motos (ex.: \"CG 160 Titan\"); para carro ou imóvel passe `produto` e `credito_desejado`. " +
+      "Se o cliente pedir um prazo específico, passe `prazo` (meses). Passe `modelo` para motos (ex.: \"CG 160 Titan\"); para carro ou imóvel passe `produto` e `credito_desejado`. " +
       "Se o status for `sem_regra`, `bem_sem_vagas` ou `indisponivel`, NÃO cote: diga que vai confirmar e ofereça o consultor.",
     inputSchema: z.object({
       modelo: z.string().optional().describe("Modelo falado pelo cliente, ex.: 'CG 160 Titan', 'Fazer 250'"),
       produto: z.enum(["Motocicletas", "Automóveis", "Imóveis", "Motor de popa", "Caminhões"]).optional(),
+      prazo: z.number().int().positive().optional().describe("prazo: quando o cliente pedir um prazo específico, em meses (usa o mais próximo disponível)"),
       credito_desejado: z.number().positive().optional().describe("Crédito desejado em reais, para carro ou imóvel sem modelo"),
     }),
     execute: async (input) => {
