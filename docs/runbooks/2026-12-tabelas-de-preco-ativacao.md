@@ -24,7 +24,7 @@ Se a última consulta devolver qualquer linha, **não aplicar**: parar e avisar,
 
 ## 1. Aplicar a migração (só depois de autorização do dono)
 
-Arquivo: `supabase/migrations/20261203120000_price_tables.sql`. O dono cola o conteúdo no SQL Editor do Supabase e executa. O arquivo pode ser reaplicado (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`), e a semente de regras só entra quando a organização ainda não tem nenhuma regra: rodar de novo não recria regras que o dono apagou.
+Arquivo: `supabase/migrations/20261203120000_price_tables.sql`. O dono cola o conteúdo no SQL Editor do Supabase **entre uma linha `BEGIN;` no início e uma linha `COMMIT;` no fim** e executa: assim, se qualquer comando falhar (por exemplo, a troca da constraint de `ai_usage_events`), nada fica aplicado pela metade. A troca da constraint confere a tabela `ai_usage_events` inteira e trava escritas nela por alguns instantes; fazer fora do horário de pico. O arquivo pode ser reaplicado (`IF NOT EXISTS`, `ON CONFLICT DO NOTHING`), e a semente de regras só entra quando a organização ainda não tem nenhuma regra: rodar de novo não recria regras que o dono apagou.
 
 O que a migração cria:
 - 5 tabelas, todas com RLS ligada e sem policy (só a service role da API acessa): `consorcio_model_rules`, `price_table_settings`, `consorcio_unmatched_queries`, `liberacred_tables`, `liberacred_rows` (mais os índices `liberacred_tables_one_published` e `liberacred_tables_org_created`);
@@ -68,7 +68,7 @@ Se a contagem de regras vier 0, a organização não existia no banco onde a mig
 
 ## 2. Deploy de API, worker e web (só depois de autorização do dono)
 
-1. Implantar os três serviços (API, worker, web) pelo EasyPanel, a partir do merge autorizado.
+1. **Só depois da migração (seção 1).** Implantar os três serviços (API, worker, web) pelo EasyPanel, a partir do merge autorizado. Na ordem inversa, o menu Tabelas de preço aparece para gestor mas as telas dão erro, e o custo da leitura de PDF não é registrado.
 2. Variável de ambiente `CONSORCIO_COLETA_BASE_URL`: lida pela ferramenta de consórcio (`packages/agent-runtime/src/price-tables/coleta-client.ts`). Se não existir, vale o padrão `https://ferramentas.motoetrilha.com.br`. Só definir se o endereço da coleta mudar.
 3. Com as chaves ainda desligadas, nada muda para o cliente nem para a equipe:
    - as ferramentas nem são registradas;
@@ -81,10 +81,10 @@ Na tela Tabelas de preço:
 1. Consórcio: revisar as regras de modelo (a semente é um ponto de partida, o dono confere cada uma), os prazos aceitos e o texto do aviso da cota com parcela reduzida.
    - Conferido em 03/12/2026 contra a coleta do dia: os 23 bens da semente existem no site com esses nomes exatos, todos com vagas e nenhum com parcela reduzida; até 250cc Yamaha usa "110% TOP" (a Neos aparece no site como "NEOS CONNECTED - 110%", sem a palavra TOP), acima de 250cc usa o plano sem TOP, CG 160 Fan → "FACTOR 150 ED" e CG 160 Titan → "FZ15 FAZER ABS", sem TOP.
    - **Decisão do dono: FZ25.** A semente segue a regra "até 250cc = TOP" e manda a FZ25 para "FZ25 FAZER ABS - 110% TOP" (crédito R$ 31.294, 36x R$ 1.020,93 em 03/12). Já a FAQ ativa "Quais são os valores do consórcio da FZ25 / Fazer 250?" (id `1d2f760f-5de8-43e2-bcb6-56e366317a95`, de 30/09) usa o plano **sem** TOP (crédito R$ 28.502, 36x R$ 929,83 / 60x R$ 586,32 / 72x R$ 501,73, que batem com o site hoje). Antes da etapa A, o dono escolhe qual vale e, se for o sem TOP, troca o bem da regra "FZ25 Fazer" na tela.
-   - Modelo ambíguo: quando a fala do cliente serve para mais de uma regra ("Factor", "Factor 150", "Crosser", "Fazer", "MT", "CG 160"), a ferramenta devolve `ambiguo` com `modelos_possiveis`, sem valores, e a MarIAna pergunta qual antes de cotar. Use o "Testar" para conferir. Atenção ainda aos apelidos de uma palavra só (`titan`, `fan`, `ttr`, `tracer`, `lander`, `zr`): "Fan 125" cai na CG 160 Fan. A Factor 150 ED não tem mais os apelidos `factor` e `factor 150`, porque "Factor" sozinho serve para ED e DX e agora vira pergunta.
+   - Modelo ambíguo: quando a fala do cliente serve para mais de uma regra ("Factor", "Factor 150", "Crosser", "Fazer", "MT", "CG 160"), a ferramenta devolve `ambiguo` com `modelos_possiveis`, sem valores, e a MarIAna pergunta qual antes de cotar. Use o "Testar" para conferir. Número de modelo dito pelo cliente que a regra não tem ("Tracer 9", "XMAX 250", "Lander 300", "Fan 125") não casa: vira sem regra. Ano ("2025") não conta. A Factor 150 ED não tem mais os apelidos `factor` e `factor 150`, porque "Factor" sozinho serve para ED e DX e agora vira pergunta.
 2. Libera Cred: enviar o PDF do banco, conferir a grade, confirmar cada alerta da conferência (corrigido ou "está certo assim") e publicar. Uma tabela também pode ser digitada sem PDF.
    - Antes da primeira leitura de PDF: a leitura pela IA pode levar até ~120 s. Conferir que o proxy na frente da API (EasyPanel) aceita requisições desse tamanho de espera; com um limite menor, a tela mostra erro mesmo com a leitura dando certo.
-   - **Validade conta só pela data de vigência do documento** ("Vigente em"), nunca pela publicação: publicar ou republicar no CRM não renova uma tabela antiga. O limite é `organizations.settings.libera_cred_table_max_age_days` (30 dias em 03/12/2026). Passado o limite, a MarIAna responde `indisponivel` (não cota, oferece o consultor) e a retomada só traz o aviso. A tela mostra em cada tabela "Vale para a MarIAna até dd/mm/aaaa" ou "Vencida para a MarIAna desde dd/mm/aaaa", também na revisão antes de publicar.
+   - **Validade conta só pela data de vigência do documento** ("Vigente em"), nunca pela publicação: publicar ou republicar no CRM não renova uma tabela antiga. O limite é `organizations.settings.libera_cred_table_max_age_days` (30 dias em 03/12/2026). Passado o limite, a MarIAna responde `indisponivel` (não cota, oferece o consultor) e a retomada só traz o aviso. Vigência no futuro também não vale até a data chegar (a revisão mostra um alerta para conferir a data); data impossível é erro. A tela mostra em cada tabela "Vale para a MarIAna até dd/mm/aaaa" ou "Vencida para a MarIAna desde dd/mm/aaaa", também na revisão antes de publicar.
    - **Decisão do dono: limite de validade.** A tabela usada hoje no prompt é de 23/09/2026; com 30 dias, ela já está vencida desde 23/10/2026. Para a etapa B funcionar, ou o banco manda uma tabela com vigência recente, ou o dono aumenta o limite (mudança de configuração, só com autorização):
      ```sql
      -- leitura
@@ -112,12 +112,14 @@ Testes da etapa A (consórcio):
 - "quero a Factor 150": pergunta se é ED ou DX antes de dar valores;
 - "imóvel de 300 mil": se vier cota com parcela reduzida, diz o crédito até a contemplação e que o cheio só vale depois de contemplado, repassando o aviso;
 - "Bros 160": sem regra, oferece o consultor e não cota;
+- "Tracer 9" e "XMAX 250" (versões que não têm regra): sem regra, nunca a cotação da Tracer 7 ou da XMAX 300;
 - "FZ25": confere se o valor dito é o do plano decidido na seção 3.
 
 Testes da etapa B (Libera Cred), com a tabela publicada e dentro da validade:
 - "Libera Cred da FZ25": vem do `consultarLiberaCred` e cita a data da tabela;
 - "Libera Cred da Factor 150", com Factor 150 e Factor 150 DX na tabela: pergunta qual antes de dar valores;
 - com a tabela vencida (ex.: no rascunho, limite baixo): não cota e oferece o consultor.
+- "Libera Cred da Lander 300" (modelo que não está na tabela): não cota pela Lander, confere a lista ou oferece o consultor.
 
 ## Etapa A — Consórcio (cada passo só depois de autorização do dono)
 

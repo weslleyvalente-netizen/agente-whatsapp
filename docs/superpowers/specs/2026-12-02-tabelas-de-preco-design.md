@@ -149,7 +149,7 @@ Comportamento:
 - Modelo fora da tabela: `{status: "modelo_nao_encontrado", modelos_disponiveis}` (errata de 03/12: substitui `modelo_fora_do_programa`).
 - Modelo ambíguo (a fala serve para mais de um modelo da tabela, ex.: "Factor 150" com "Factor 150" e "Factor 150 DX"): `{status: "ambiguo", modelos_possiveis}`, sem valores; a MarIAna confirma com o cliente antes de cotar (decisão do dono, 03/12).
 - Sem tabela publicada: `{status: "indisponivel"}`.
-- **Validade** (decisão do dono, 03/12): conta só a partir de `vigente_em`; publicar não renova. Limite: `organizations.settings.libera_cred_table_max_age_days` (padrão 30). Tabela fora do limite não é usada; se nenhuma vale: `{status: "indisponivel", motivo: "tabela_vencida"}`.
+- **Validade** (decisão do dono, 03/12): conta só a partir de `vigente_em`; publicar não renova. Limite: `organizations.settings.libera_cred_table_max_age_days` (padrão 30). Tabela fora do limite não é usada; se nenhuma vale: `{status: "indisponivel", motivo: "tabela_vencida"}`. Vigência no futuro também não vale até a data chegar.
 
 ### 8.4 Telas do CRM: menu "Tabelas de preço" (só gestor)
 
