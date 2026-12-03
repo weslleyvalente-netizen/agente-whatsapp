@@ -4,6 +4,7 @@ import {
   isLiberaCredTableExpired,
   isRealISODate,
   liberaCredTableValidUntil,
+  liberaCredUploadDate,
   parseBrNumber,
   priceTableSettingsSchema,
 } from "@aula-agente/shared";
@@ -178,19 +179,22 @@ export const previewConsorcio = (org: string, body: { modelo?: string; produto?:
 export const listLiberaCred = (org: string): Promise<{ tables: LiberaCredTable[]; max_age_days?: number }> => apiFetch(`${base(org)}/liberacred`);
 
 /**
- * Validade de uma tabela para a MarIAna: conta só a partir da vigência do documento (publicar não renova).
- * `until` = último dia em que vale; `expiredSince` = primeiro dia em que já não vale. Vigência no futuro = ainda não vale.
+ * Validade de uma tabela para a MarIAna: conta a partir do dia em que a tabela foi enviada ao CRM (`created_at`;
+ * publicar não renova). `until` = último dia em que vale; `expiredSince` = primeiro dia em que já não vale.
+ * Sem vigência válida = invalida; vigência no futuro = ainda não vale. Rascunho ainda não salvo (sem envio) conta de hoje.
  */
 export function liberaCredValidity(
   vigenteEm: string | null,
+  createdAt: string | null,
   maxAgeDays: number,
   todayISO: string,
 ): { state: "vale" | "vencida" | "futura" | "invalida"; until: string | null; expiredSince: string | null } {
   if (!vigenteEm || !isRealISODate(vigenteEm)) return { state: "invalida", until: null, expiredSince: null };
-  const until = liberaCredTableValidUntil(vigenteEm, maxAgeDays);
+  const enviada = liberaCredUploadDate(createdAt) ?? todayISO;
+  const until = liberaCredTableValidUntil(enviada, maxAgeDays);
   const expiredSince = liberaCredTableValidUntil(until, 1);
   if (vigenteEm > todayISO) return { state: "futura", until, expiredSince };
-  return { state: isLiberaCredTableExpired(vigenteEm, todayISO, maxAgeDays) ? "vencida" : "vale", until, expiredSince };
+  return { state: isLiberaCredTableExpired({ vigente_em: vigenteEm, created_at: createdAt ?? `${todayISO}T12:00:00Z` }, todayISO, maxAgeDays) ? "vencida" : "vale", until, expiredSince };
 }
 
 export function importLiberaCredPdf(org: string, file: File): Promise<LiberaCredTable> {

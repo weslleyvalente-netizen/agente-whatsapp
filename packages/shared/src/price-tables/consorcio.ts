@@ -51,7 +51,26 @@ export type ConsorcioQuote =
       /** Só vem quando o cliente pediu um prazo: false = nenhum prazo a até 3 meses do pedido; os itens trazem o mais próximo. */
       prazo_solicitado_disponivel?: boolean;
     }
-  | { status: "sem_regra" | "bem_sem_vagas" | "indisponivel"; coleta?: string };
+  | { status: "sem_regra" | "bem_sem_vagas" | "indisponivel"; coleta?: string }
+  /** Plano com sinal de parcela reduzida sem o crédito até a contemplação confirmado: sem valores, vai ao consultor. */
+  | { status: "requer_consultor"; motivo: "cota_reduzida_sem_credito_confirmado"; coleta: string };
+
+/**
+ * Sinais de plano com parcela reduzida até a contemplação no site: tipo de venda "PARCELA REDUZIDA" ou terminado em
+ * " PR" (ex.: "042 - SUPER GRUPO MASTER IPCA PR"), "reduzida/redutor/redução" no texto, ou o bem no formato
+ * "(70% = R$ 21 MIL)". Percentual solto no nome ("110% TOP", "FLUO - 70%", "50% - ARGO") NÃO é sinal: é plano de
+ * crédito parcial ou majorado, e ali o crédito informado já é o crédito do plano.
+ */
+export function hasReducedInstallmentSignal(r: Pick<ColetaCredito, "bem" | "tipo_venda">): boolean {
+  const reducao = /REDUZID|REDUTOR|REDU[CÇ][AÃ]O/i;
+  return reducao.test(r.tipo_venda) || reducao.test(r.bem) || /\bPR$/i.test(r.tipo_venda.trim()) || /\(\s*\d{1,3}\s*%\s*=/.test(r.bem);
+}
+
+/** Crédito até a contemplação confirmado pelo site: número positivo e menor que o crédito cheio. */
+export function isReducedCreditConfirmed(r: Pick<ColetaCredito, "valor_credito" | "valor_credito_efetivo">): boolean {
+  const e = r.valor_credito_efetivo;
+  return typeof e === "number" && Number.isFinite(e) && e > 0 && e < r.valor_credito;
+}
 
 export const DEFAULT_REDUCED_QUOTA_NOTICE =
   "Atenção: esta é uma cota com parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao} (o crédito cheio do plano é {credito_cheio}). As condições depois da contemplação o consultor explica em detalhe.";
@@ -282,6 +301,10 @@ export function buildConsorcioQuote(
 ): ConsorcioQuote {
   const mine = rows.filter((r) => r.bem === bem && r.vagas > 0);
   if (mine.length === 0) return { status: "bem_sem_vagas", coleta: opts.coletaLabel };
+  // Parece cota reduzida mas o site não confirmou o crédito até a contemplação: nunca vira cota normal; bloqueia o bem inteiro.
+  if (mine.some((r) => (r.valor_credito_efetivo != null || hasReducedInstallmentSignal(r)) && !isReducedCreditConfirmed(r))) {
+    return { status: "requer_consultor", motivo: "cota_reduzida_sem_credito_confirmado", coleta: opts.coletaLabel };
+  }
 
   const normal = mine.filter((r) => r.valor_credito_efetivo == null);
   const reduced = mine.filter((r) => r.valor_credito_efetivo != null);

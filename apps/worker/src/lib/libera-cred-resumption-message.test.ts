@@ -95,8 +95,10 @@ describe("generateLiberaCredResumptionSuggestion", () => {
     expect(result.description).toContain("Oi! Posso retomar sua proposta?");
   });
 
-  it("is outdated when both vigente_em and published_at are older than the age cap", async () => {
-    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-09-01", published_at: "2026-09-02T10:00:00Z" })]);
+  it("is outdated when the table was uploaded longer ago than the age cap", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([
+      table({ vigente_em: "2026-09-01", created_at: "2026-09-01T12:00:00Z", published_at: "2026-09-02T10:00:00Z" }),
+    ]);
 
     const result = await generateLiberaCredResumptionSuggestion(baseParams);
 
@@ -104,8 +106,10 @@ describe("generateLiberaCredResumptionSuggestion", () => {
     expect(generateObject).not.toHaveBeenCalled();
   });
 
-  it("publishing does NOT renew validity: vigente_em 2026-01-08 published 2026-12-01 is outdated on 2026-12-03 (max 30)", async () => {
-    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-01-08", published_at: "2026-12-01T13:00:00Z" })]);
+  it("publishing does NOT renew validity: uploaded 2026-10-20, published 2026-12-01, is outdated on 2026-12-03 (max 30)", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([
+      table({ vigente_em: "2026-10-15", created_at: "2026-10-20T12:00:00Z", published_at: "2026-12-01T13:00:00Z" }),
+    ]);
 
     const result = await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 });
 
@@ -113,8 +117,10 @@ describe("generateLiberaCredResumptionSuggestion", () => {
     expect(generateObject).not.toHaveBeenCalled();
   });
 
-  it("validity counts only from vigente_em: 2026-11-03 is valid on 2026-12-03 (30 days) and outdated on 2026-12-04", async () => {
-    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-11-03", published_at: "2026-11-30T13:00:00Z" })]);
+  it("validity counts from the upload day: an old vigência uploaded 2026-11-03 is valid on 2026-12-03 (30 days) and outdated on 2026-12-04", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([
+      table({ vigente_em: "2026-09-23", created_at: "2026-11-03T12:00:00Z", published_at: "2026-11-30T13:00:00Z" }),
+    ]);
     createModel.mockReturnValue("mock-model");
     generateObject.mockResolvedValue(okObject);
     expect((await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 })).outdated).toBe(false);
@@ -156,7 +162,7 @@ describe("generateLiberaCredResumptionSuggestion", () => {
   it("is outdated when any one of several tables is outdated; includes all when all fresh", async () => {
     getPublishedLiberaCredTables.mockResolvedValue([
       table(),
-      table({ id: "t-2", programa: "auto", vigente_em: "2026-01-01", published_at: "2026-01-02T10:00:00Z" }),
+      table({ id: "t-2", programa: "auto", vigente_em: "2026-01-01", created_at: "2026-01-02T09:00:00Z", published_at: "2026-01-02T10:00:00Z" }),
     ]);
     expect((await generateLiberaCredResumptionSuggestion(baseParams)).outdated).toBe(true);
 

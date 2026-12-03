@@ -149,15 +149,22 @@ describe("parseDecimal", () => {
 });
 
 describe("liberaCredValidity", () => {
-  it("conta da vigência: 23/09 + 30 dias vale até 23/10 e vence em 24/10; em 03/12 está vencida", () => {
-    expect(liberaCredValidity("2026-09-23", 30, "2026-12-03")).toEqual({ state: "vencida", until: "2026-10-23", expiredSince: "2026-10-24" });
-    expect(liberaCredValidity("2026-09-23", 30, "2026-10-23").state).toBe("vale");
-    expect(liberaCredValidity("2026-09-23", 30, "2026-10-24").state).toBe("vencida");
-    expect(liberaCredValidity("2026-11-20", 30, "2026-12-03")).toEqual({ state: "vale", until: "2026-12-20", expiredSince: "2026-12-21" });
+  it("conta do envio: vigência 23/09 enviada em 03/12 vale até 02/01 e vence em 03/01", () => {
+    const enviada = "2026-12-03T14:00:00Z";
+    expect(liberaCredValidity("2026-09-23", enviada, 30, "2026-12-03")).toEqual({ state: "vale", until: "2027-01-02", expiredSince: "2027-01-03" });
+    expect(liberaCredValidity("2026-09-23", enviada, 30, "2027-01-02").state).toBe("vale");
+    expect(liberaCredValidity("2026-09-23", enviada, 30, "2027-01-03").state).toBe("vencida");
   });
-  it("vigência no futuro: ainda não vale", () => expect(liberaCredValidity("2027-12-01", 30, "2026-12-03").state).toBe("futura"));
+  it("enviada em 23/09: em 03/12 está vencida desde 24/10, mesmo que publicada depois", () => {
+    expect(liberaCredValidity("2026-09-23", "2026-09-23T15:00:00Z", 30, "2026-12-03")).toEqual({ state: "vencida", until: "2026-10-23", expiredSince: "2026-10-24" });
+  });
+  it("rascunho sem data de envio conta de hoje", () => {
+    expect(liberaCredValidity("2026-09-23", null, 30, "2026-12-03")).toEqual({ state: "vale", until: "2027-01-02", expiredSince: "2027-01-03" });
+  });
+  it("vigência no futuro: ainda não vale", () => expect(liberaCredValidity("2027-12-01", "2026-12-03T14:00:00Z", 30, "2026-12-03").state).toBe("futura"));
   it("sem vigência ou data impossível", () => {
-    expect(liberaCredValidity(null, 30, "2026-12-03").state).toBe("invalida");
-    expect(liberaCredValidity("2026-02-31", 30, "2026-12-03").state).toBe("invalida");
+    expect(liberaCredValidity(null, "2026-12-03T14:00:00Z", 30, "2026-12-03").state).toBe("invalida");
+    expect(liberaCredValidity("2026-02-31", "2026-12-03T14:00:00Z", 30, "2026-12-03").state).toBe("invalida");
   });
 });
+

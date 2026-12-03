@@ -37,7 +37,7 @@ const suggestionSchema = z.object({
  * renova a validade de uma tabela antiga. Sem vigente_em, é desatualizada.
  */
 function isPublishedTableOutdated(t: LiberaCredTable, todayISODate: string, maxAgeDays: number): boolean {
-  return isLiberaCredTableExpired(t.vigente_em, todayISODate, maxAgeDays);
+  return isLiberaCredTableExpired(t, todayISODate, maxAgeDays);
 }
 
 export interface GenerateLiberaCredResumptionSuggestionParams {

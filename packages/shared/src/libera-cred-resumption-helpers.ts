@@ -1,4 +1,5 @@
 import { DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG } from "./constants.js";
+import { toISODateInTimeZone } from "./date.js";
 
 // Decides whether a LiberaCred plan-table document is stale, preferring the
 // vigency date the LLM extracted from the table's own text (tableDateISO)
@@ -20,17 +21,30 @@ export function isLiberaCredTableOutdated(
   return ageDays > maxAgeDays;
 }
 
+/** Dia (AAAA-MM-DD, horário de Brasília) em que a tabela foi enviada ao CRM (`created_at`); data inválida = null. */
+export function liberaCredUploadDate(createdAtISO: string | null): string | null {
+  if (!createdAtISO) return null;
+  const d = new Date(createdAtISO);
+  return Number.isNaN(d.getTime()) ? null : toISODateInTimeZone(d);
+}
+
 /**
- * Validade de uma tabela Libera Cred publicada no CRM. Conta SÓ a partir da data de vigência do documento
- * (`vigente_em`, a data impressa no PDF e confirmada pelo dono): publicar ou republicar no CRM nunca renova a
- * validade de uma tabela antiga. Sem vigência, data impossível ou vigência no futuro = não vale. `maxAgeDays` é o limite configurado
- * (organizations.settings.libera_cred_table_max_age_days, padrão 30).
+ * Validade de uma tabela Libera Cred publicada no CRM (decisão do dono em 03/12/2026): conta a partir do dia em que a
+ * tabela foi ENVIADA ao CRM (`created_at`: upload do PDF ou criação manual), até `maxAgeDays` dias depois
+ * (organizations.settings.libera_cred_table_max_age_days, padrão 30). Publicar não renova; só um envio novo começa
+ * outra contagem. A vigência do documento continua obrigatória: sem vigência, data impossível ou vigência no futuro
+ * (tabela que ainda não entrou em vigor, ou data lida errada) = não vale.
  */
-export function isLiberaCredTableExpired(vigenteEmISO: string | null, todayISODate: string, maxAgeDays: number): boolean {
-  if (!vigenteEmISO || !isRealISODate(vigenteEmISO)) return true;
-  // Vigência no futuro (tabela que ainda não entrou em vigor, ou data digitada/lida errada): ainda não vale.
-  if (vigenteEmISO > todayISODate) return true;
-  return isLiberaCredTableOutdated(vigenteEmISO, null, todayISODate, maxAgeDays);
+export function isLiberaCredTableExpired(
+  table: { vigente_em: string | null; created_at: string | null },
+  todayISODate: string,
+  maxAgeDays: number,
+): boolean {
+  const vig = table.vigente_em;
+  if (!vig || !isRealISODate(vig) || vig > todayISODate) return true;
+  const enviada = liberaCredUploadDate(table.created_at);
+  if (!enviada || enviada > todayISODate) return true;
+  return isLiberaCredTableOutdated(enviada, null, todayISODate, maxAgeDays);
 }
 
 /** AAAA-MM-DD que existe no calendário (31/02 não passa). */
@@ -40,10 +54,10 @@ export function isRealISODate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/** Último dia em que a tabela ainda vale para a MarIAna (vigente_em + maxAgeDays), em AAAA-MM-DD. */
-export function liberaCredTableValidUntil(vigenteEmISO: string, maxAgeDays: number): string {
-  const d = new Date(`${vigenteEmISO}T00:00:00Z`);
-  d.setUTCDate(d.getUTCDate() + maxAgeDays);
+/** Data-base + `days` dias, em AAAA-MM-DD. Com o dia do envio e o limite: último dia em que a tabela ainda vale. */
+export function liberaCredTableValidUntil(baseISODate: string, days: number): string {
+  const d = new Date(`${baseISODate}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
   return d.toISOString().slice(0, 10);
 }
 

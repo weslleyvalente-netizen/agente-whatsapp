@@ -7,7 +7,9 @@ import {
   DEFAULT_REDUCED_QUOTA_NOTICE,
   formatBRL,
   formatColetaLabel,
+  hasReducedInstallmentSignal,
   isColetaStale,
+  isReducedCreditConfirmed,
   matchConsorcioRule,
   resolveConsorcioRuleMatch,
   normalizeModelText,
@@ -108,6 +110,71 @@ describe("buildConsorcioQuote", () => {
   it("sem prazo pedido: prazo_solicitado_disponivel ausente", () => {
     const q = ok(buildConsorcioQuote(rows, "MT 03 ABS CONNECTED - TOP 110%", opts));
     expect(q).not.toHaveProperty("prazo_solicitado_disponivel");
+  });
+});
+
+describe("cota reduzida sem crédito até a contemplação confirmado", () => {
+  const BLOQUEIO = { status: "requer_consultor", motivo: "cota_reduzida_sem_credito_confirmado", coleta: "coleta de 02/12 às 08:13" };
+  const semEfetivo = (bem: string, efetivo: number | null = null) =>
+    rows.map((r) => (r.bem === bem ? { ...r, valor_credito_efetivo: efetivo } : r));
+
+  it("imóvel 'PARCELA REDUZIDA 70%' sem o crédito efetivo: bloqueia em vez de cotar como normal", () => {
+    // Linha real da coleta de 03/12 (o arquivo de exemplo não tem imóveis), sem o crédito até a contemplação.
+    const bem = "IMÓVEL R$100MIL (70% = R$70.000 MIL)";
+    const imovel: ColetaCredito = {
+      produto: "Imóveis", grupo: "001234 - A", bem, valor_credito: 100000, valor_credito_efetivo: 70000, taxa_adm_pct: 22,
+      tipo_venda: "027 - IMÓVEL PARCELA REDUZIDA 70%", prazo_contratado: 200, vagas: 10, parcela: 420.5,
+    };
+    expect(ok(buildConsorcioQuote([imovel], bem, opts)).parcela_reduzida_ate_contemplacao!.itens[0]!.credito_ate_contemplacao).toBe(70000);
+    expect(buildConsorcioQuote([{ ...imovel, valor_credito_efetivo: null }], bem, opts)).toEqual(BLOQUEIO);
+    // Mesmo com um nome de bem sem "(70% = ...)", o tipo de venda basta.
+    expect(buildConsorcioQuote([{ ...imovel, bem: "IMÓVEL R$100MIL", valor_credito_efetivo: null }], "IMÓVEL R$100MIL", opts)).toEqual(BLOQUEIO);
+  });
+
+  it("automóvel '(70% = R$ ...)' do tipo '... IPCA PR' sem o crédito efetivo: bloqueia", () => {
+    const bem = "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)";
+    expect(buildConsorcioQuote(semEfetivo(bem), bem, { ...opts, targets: [] })).toEqual(BLOQUEIO);
+  });
+
+  it("crédito efetivo igual ou maior que o cheio não é confirmação: bloqueia", () => {
+    const bem = "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)";
+    expect(buildConsorcioQuote(semEfetivo(bem, 38000), bem, opts)).toEqual(BLOQUEIO);
+    expect(buildConsorcioQuote(semEfetivo(bem, 40000), bem, opts)).toEqual(BLOQUEIO);
+  });
+
+  it("basta uma linha do bem sem confirmação para bloquear o bem inteiro", () => {
+    const bem = "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)";
+    let first = true;
+    const mixed = rows.map((r) => {
+      if (r.bem !== bem || r.vagas <= 0 || !first) return r;
+      first = false;
+      return { ...r, valor_credito_efetivo: null };
+    });
+    expect(buildConsorcioQuote(mixed, bem, opts)).toEqual(BLOQUEIO);
+  });
+
+  it("percentual solto no nome não é sinal de parcela reduzida", () => {
+    for (const r of [
+      { bem: "FZ25 FAZER ABS - 110% TOP", tipo_venda: "038 - SUPER GRUPO MASTER" },
+      { bem: "FLUO ABS HYBRID CONNECTED - 70%", tipo_venda: "037 - SUPER GRUPO MEGA" },
+      { bem: "50% - ARGO DRIVE 1.0 6V FLEX", tipo_venda: "038 - SUPER GRUPO MASTER" },
+      { bem: "MOBI LIKE 1.0 FIRE FLEX 5P. - 33%", tipo_venda: "038 - SUPER GRUPO MASTER" },
+      { bem: "CAMINHÃO R$ 270.000,00", tipo_venda: "026 - IPCA CAMINHÕES" },
+    ]) expect(hasReducedInstallmentSignal(r)).toBe(false);
+    for (const r of [
+      { bem: "IMÓVEL R$100MIL (70% = R$70.000 MIL)", tipo_venda: "027 - IMÓVEL PARCELA REDUZIDA 70%" },
+      { bem: "QUALQUER", tipo_venda: "027 - IMÓVEL PARCELA REDUZIDA 70%" },
+      { bem: "AUTOMÓVEL R$30 MIL", tipo_venda: "042 - SUPER GRUPO MASTER IPCA PR" },
+      { bem: "AUTOMÓVEL R$30 MIL (70% = R$21 MIL)", tipo_venda: "038 - SUPER GRUPO MASTER" },
+      { bem: "MOTO COM REDUTOR", tipo_venda: "037 - SUPER GRUPO MEGA" },
+    ]) expect(hasReducedInstallmentSignal(r)).toBe(true);
+  });
+
+  it("na coleta real, todo plano com sinal de redução tem o crédito confirmado e nenhum plano sem sinal fica bloqueado", () => {
+    const comSinal = rows.filter(hasReducedInstallmentSignal);
+    expect(comSinal.length).toBeGreaterThan(0);
+    for (const r of comSinal) expect(isReducedCreditConfirmed(r)).toBe(true);
+    for (const r of rows.filter((x) => x.valor_credito_efetivo != null)) expect(hasReducedInstallmentSignal(r)).toBe(true);
   });
 });
 

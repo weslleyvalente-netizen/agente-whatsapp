@@ -152,7 +152,7 @@ export function LiberaCredReview({ organizationId, table, published, maxAgeDays 
                 </datalist>
                 <p className="text-xs text-muted-foreground">Use o mesmo nome da tabela vigente para substituí-la ao publicar.</p>
               </div>
-              <div className="space-y-1"><Label htmlFor="lc-vigente">Vigente em</Label><Input id="lc-vigente" type="date" value={vigente} onChange={(e) => edit(setVigente)(e.target.value)} />{vigente && <div className="text-xs"><ValidityNote vigenteEm={vigente} maxAgeDays={maxAgeDays} /></div>}</div>
+              <div className="space-y-1"><Label htmlFor="lc-vigente">Vigente em</Label><Input id="lc-vigente" type="date" value={vigente} onChange={(e) => edit(setVigente)(e.target.value)} />{vigente && <div className="text-xs"><ValidityNote vigenteEm={vigente} createdAt={table.created_at} maxAgeDays={maxAgeDays} /></div>}</div>
             </div>
             <LiberaCredGrid rows={rows} prazos={prazos} flags={rowFlags} acknowledged={acknowledged} disabled={busy} onChange={edit(setRows)} onAddPrazo={addPrazo} />
           </div>

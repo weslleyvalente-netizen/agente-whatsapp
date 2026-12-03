@@ -121,7 +121,7 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
                 <p>
                   <strong>{t.programa}</strong>: tabela de {formatDateBR(t.vigente_em)} · publicada em {formatDateTimeBR(t.published_at)} · {countModelos(t.rows)} modelos
                 </p>
-                <ValidityNote vigenteEm={t.vigente_em} maxAgeDays={maxAgeDays} />
+                <ValidityNote vigenteEm={t.vigente_em} createdAt={t.created_at} maxAgeDays={maxAgeDays} />
               </div>
               <Button size="sm" variant="ghost" disabled={archivingId !== null} onClick={() => archive(t)}>
                 {archivingId === t.id ? "Arquivando…" : "Arquivar"}

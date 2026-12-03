@@ -103,8 +103,8 @@ export function createConsultLiberaCredTool(params: { organizationId: string }):
         if (tables.length === 0) return { status: "indisponivel" };
         const limit = await maxAgeDays(params.organizationId);
         const today = toISODateInTimeZone(new Date());
-        // Só tabelas dentro da validade contada pela vigência do documento; publicar não renova a validade.
-        const valid = tables.filter((t) => !isLiberaCredTableExpired(t.vigente_em, today, limit));
+        // Só tabelas dentro da validade contada do envio ao CRM (publicar não renova) e com vigência já iniciada.
+        const valid = tables.filter((t) => !isLiberaCredTableExpired(t, today, limit));
         if (valid.length === 0) return { status: "indisponivel", motivo: "tabela_vencida" };
 
         const fala = modelo?.trim();

@@ -4,6 +4,7 @@ import {
   isLiberaCredTableExpired,
   isRealISODate,
   liberaCredTableValidUntil,
+  liberaCredUploadDate,
   resolveLiberaCredCadenceStage,
 } from "./libera-cred-resumption-helpers.js";
 
@@ -118,33 +119,41 @@ describe("resolveLiberaCredCadenceStage", () => {
   });
 });
 
-describe("isLiberaCredTableExpired (validade só pela vigência do documento)", () => {
-  it("conta a partir de vigente_em: no limite vale, um dia depois vence", () => {
-    expect(isLiberaCredTableExpired("2026-11-03", "2026-12-03", 30)).toBe(false);
-    expect(isLiberaCredTableExpired("2026-11-02", "2026-12-03", 30)).toBe(true);
-  });
-  it("tabela de 23/09 com limite de 30 dias está vencida em 03/12, mesmo que publicada hoje", () => {
-    expect(isLiberaCredTableExpired("2026-09-23", "2026-12-03", 30)).toBe(true);
-  });
-  it("sem vigência ou data inválida: vencida", () => {
-    expect(isLiberaCredTableExpired(null, "2026-12-03", 30)).toBe(true);
-    expect(isLiberaCredTableExpired("23/09/2026", "2026-12-03", 30)).toBe(true);
-  });
-  it("liberaCredTableValidUntil soma o limite à vigência", () => {
-    expect(liberaCredTableValidUntil("2026-09-23", 30)).toBe("2026-10-23");
-    expect(liberaCredTableValidUntil("2026-12-20", 30)).toBe("2027-01-19");
-  });
-});
+describe("isLiberaCredTableExpired (validade conta do envio da tabela ao CRM)", () => {
+  // created_at em UTC; o dia do envio é o de Brasília.
+  const t = (vigente_em: string | null, created_at: string | null) => ({ vigente_em, created_at });
 
-describe("isLiberaCredTableExpired: datas futuras e impossíveis", () => {
-  it("vigência no futuro ainda não vale (ex.: 2027 lido errado do PDF)", () => {
-    expect(isLiberaCredTableExpired("2027-12-01", "2026-12-03", 30)).toBe(true);
-    expect(isLiberaCredTableExpired("2026-12-04", "2026-12-03", 30)).toBe(true);
-    expect(isLiberaCredTableExpired("2026-12-03", "2026-12-03", 30)).toBe(false);
+  it("tabela com vigência de 23/09 enviada em 03/12: vale 30 dias a partir do envio", () => {
+    const enviada = t("2026-09-23", "2026-12-03T15:00:00Z");
+    expect(isLiberaCredTableExpired(enviada, "2026-12-03", 30)).toBe(false);
+    expect(isLiberaCredTableExpired(enviada, "2027-01-02", 30)).toBe(false);
+    expect(isLiberaCredTableExpired(enviada, "2027-01-03", 30)).toBe(true);
   });
-  it("data impossível não vale", () => {
+  it("publicar depois não renova: conta do envio, não da publicação", () => {
+    // Enviada em 01/11, publicada (ou republicada) em 02/12: em 03/12 já passou de 30 dias do envio.
+    expect(isLiberaCredTableExpired(t("2026-10-30", "2026-11-01T12:00:00Z"), "2026-12-03", 30)).toBe(true);
+  });
+  it("o dia do envio é o de Brasília: 03/12 às 01:30 UTC ainda é 02/12", () => {
+    expect(liberaCredUploadDate("2026-12-03T01:30:00Z")).toBe("2026-12-02");
+    expect(isLiberaCredTableExpired(t("2026-09-23", "2026-12-03T01:30:00Z"), "2027-01-01", 30)).toBe(false);
+    expect(isLiberaCredTableExpired(t("2026-09-23", "2026-12-03T01:30:00Z"), "2027-01-02", 30)).toBe(true);
+  });
+  it("sem vigência, vigência inválida ou data de envio inválida: não vale", () => {
+    expect(isLiberaCredTableExpired(t(null, "2026-12-03T15:00:00Z"), "2026-12-03", 30)).toBe(true);
+    expect(isLiberaCredTableExpired(t("23/09/2026", "2026-12-03T15:00:00Z"), "2026-12-03", 30)).toBe(true);
+    expect(isLiberaCredTableExpired(t("2026-02-31", "2026-12-03T15:00:00Z"), "2026-12-03", 30)).toBe(true);
+    expect(isLiberaCredTableExpired(t("2026-09-23", null), "2026-12-03", 30)).toBe(true);
+    expect(isLiberaCredTableExpired(t("2026-09-23", "não é data"), "2026-12-03", 30)).toBe(true);
+  });
+  it("vigência no futuro ainda não vale (ex.: 2027 lido errado do PDF)", () => {
+    expect(isLiberaCredTableExpired(t("2027-12-01", "2026-12-03T15:00:00Z"), "2026-12-03", 30)).toBe(true);
+    expect(isLiberaCredTableExpired(t("2026-12-04", "2026-12-03T15:00:00Z"), "2026-12-03", 30)).toBe(true);
+    expect(isLiberaCredTableExpired(t("2026-12-03", "2026-12-03T15:00:00Z"), "2026-12-03", 30)).toBe(false);
     expect(isRealISODate("2026-02-31")).toBe(false);
     expect(isRealISODate("2026-02-28")).toBe(true);
-    expect(isLiberaCredTableExpired("2026-02-31", "2026-03-05", 30)).toBe(true);
+  });
+  it("liberaCredTableValidUntil soma o limite ao dia do envio", () => {
+    expect(liberaCredTableValidUntil("2026-12-03", 30)).toBe("2027-01-02");
+    expect(liberaCredTableValidUntil("2026-12-20", 30)).toBe("2027-01-19");
   });
 });

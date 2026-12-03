@@ -117,6 +117,13 @@ describe("resolveConsorcioQuote", () => {
     expect(q.opcoes[0].itens).toEqual([]);
     expect(q.opcoes[0].parcela_reduzida_ate_contemplacao.itens[0].credito_cheio).toBe(38000);
   });
+
+  it("credito_desejado com uma opção de cota reduzida sem crédito confirmado: bloqueia a cotação inteira", async () => {
+    const semEfetivo = rows.map((r) => (r.bem === "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)" ? { ...r, valor_credito_efetivo: null } : r));
+    const snap = { ...freshSnap(), rows: semEfetivo };
+    const q: any = await resolveConsorcioQuote(db, "org", { credito_desejado: 38000 }, { recordUnmatched: true, snapshot: snap });
+    expect(q).toEqual({ status: "requer_consultor", motivo: "cota_reduzida_sem_credito_confirmado", coleta: expect.any(String) });
+  });
 });
 
 describe("sanitizeUnmatchedModelText", () => {
@@ -176,6 +183,15 @@ describe("consultarConsorcio tool", () => {
     expect(d).toContain("credito_ate_contemplacao_fmt");
     expect(d).toContain("Nunca apresente o crédito cheio como disponível antes da contemplação");
     expect(d).toContain("modelos_possiveis");
+    expect(d).toContain("Se o status for `requer_consultor`, NÃO informe nenhum valor");
+  });
+
+  it("modelo com cota reduzida sem crédito confirmado: sai sem nenhum valor", async () => {
+    mocks.listConsorcioRules.mockResolvedValue([{ ...rule, label: "Carro 38", aliases: [], site_bem: "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)", produto: "Automóveis" }]);
+    mocks.getColetaSnapshot.mockResolvedValue({ ...freshSnap(), rows: rows.map((r) => ({ ...r, valor_credito_efetivo: null })) });
+    const r = await exec({ modelo: "Carro 38" });
+    expect(r).toEqual({ status: "requer_consultor", motivo: "cota_reduzida_sem_credito_confirmado", coleta: expect.any(String) });
+    expect(JSON.stringify(r)).not.toMatch(/"parcela|"valor_credito|"credito_ate|"credito_cheio|"itens|R\$/);
   });
 
   it("modelo ambíguo: sem valores, devolve modelos_possiveis e não grava como sem regra", async () => {

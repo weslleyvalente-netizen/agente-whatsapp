@@ -111,7 +111,11 @@ export async function resolveConsorcioQuote(
   if (typeof input.credito_desejado === "number" && input.credito_desejado > 0) {
     const produto = input.produto ?? DEFAULT_CREDIT_PRODUCT;
     const bens = selectBensByCredit(snapshot.rows, produto, input.credito_desejado, MAX_OPTIONS);
-    const opcoes = bens.map((bem) => quote(bem, produto, null)).filter((q) => q.status === "ok");
+    const quotes = bens.map((bem) => quote(bem, produto, null));
+    // Uma opção com cota reduzida sem crédito confirmado bloqueia a cotação inteira (vai ao consultor).
+    const bloqueio = quotes.find((q) => q.status === "requer_consultor");
+    if (bloqueio) return bloqueio;
+    const opcoes = quotes.filter((q) => q.status === "ok");
     if (opcoes.length === 0) return { status: "bem_sem_vagas", coleta: coletaLabel };
     return { status: "ok_multi", coleta: coletaLabel, opcoes };
   }
@@ -162,6 +166,7 @@ export function createConsultConsorcioTool(params: { organizationId: string; san
       "até ser contemplado o crédito é `credito_ate_contemplacao_fmt`, e o `credito_cheio_fmt` só vale depois da contemplação. Nunca apresente o crédito cheio como disponível antes da contemplação. " +
       "Se o status for `ambiguo`, NÃO apresente valores: pergunte ao cliente qual destes modelos ele quer (`modelos_possiveis`) e consulte de novo com o escolhido. " +
       "Se o cliente pedir um prazo específico, passe `prazo` (meses). Se vier `prazo_solicitado_disponivel: false`, diga que o prazo pedido não está disponível e mostre o prazo mais próximo que veio nos itens. Passe `modelo` para motos (ex.: \"CG 160 Titan\"); para carro ou imóvel passe `produto` e `credito_desejado`. " +
+      "Se o status for `requer_consultor`, NÃO informe nenhum valor (nem parcela nem crédito, nem de outra fonte): diga que esse plano precisa ser confirmado por um consultor e encaminhe para o atendimento humano (requestHuman). " +
       "Se o status for `sem_regra`, `bem_sem_vagas` ou `indisponivel`, NÃO cote: diga que vai confirmar e ofereça o consultor.",
     inputSchema: z.object({
       modelo: z.string().optional().describe("Só o nome do modelo falado pelo cliente, sem prazo, valor ou quantidade, ex.: 'CG 160 Titan', 'Fazer 250'. O prazo vai em `prazo`."),

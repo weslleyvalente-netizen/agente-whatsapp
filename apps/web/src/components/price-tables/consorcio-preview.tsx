@@ -11,6 +11,8 @@ const STATUS_TEXT: Record<string, string> = {
   sem_regra: "Sem regra para esse modelo.",
   bem_sem_vagas: "O bem da regra está sem vagas no site agora.",
   indisponivel: "Dados do site indisponíveis ou desatualizados.",
+  requer_consultor:
+    "Plano com parcela reduzida sem o crédito até a contemplação confirmado no site. A MarIAna não passa valores e encaminha ao consultor.",
 };
 
 // Na cota reduzida, valor_credito já é o crédito até a contemplação; credito_cheio vem à parte.

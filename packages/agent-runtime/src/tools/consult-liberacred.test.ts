@@ -20,6 +20,8 @@ const table = {
   vigente_em: "2026-09-23",
   conditions_text: "6x forma 50% entrada",
   published_at: "2026-09-24T00:00:00Z",
+  // Enviada ao CRM em 23/09 (12:00 BRT): a validade conta daqui.
+  created_at: "2026-09-23T15:00:00Z",
   rows: [
     { modelo: "FZ25 FAZER ABS", valor_base: 22382.7, entrada_pct: 40, valor_entrada: 8952.66, parcelas: { "12": 946.64, "18": 700.1 } },
     { modelo: "FACTOR 150 ED", valor_base: 15000, entrada_pct: 30, valor_entrada: 4500, parcelas: { "12": 700 } },
@@ -127,11 +129,21 @@ describe("consultarLiberaCred", () => {
     expect(d).toContain("modelos_possiveis");
   });
 
-  it("validade conta só pela vigência: publicada hoje com vigência de 23/09 está vencida em 03/12", async () => {
+  it("validade conta do envio: enviada em 23/09 e publicada só em 03/12 está vencida em 03/12 (publicar não renova)", async () => {
     vi.setSystemTime(new Date("2026-12-03T15:00:00Z"));
     mocks.getPublishedLiberaCredTables.mockResolvedValue([{ ...table, published_at: "2026-12-03T12:00:00Z" }]);
     expect(await exec({ modelo: "fz25" })).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
     expect(await exec({})).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
+  });
+
+  it("tabela com vigência de 23/09 enviada em 03/12: cota até 02/01 e vence em 03/01", async () => {
+    mocks.getPublishedLiberaCredTables.mockResolvedValue([{ ...table, created_at: "2026-12-03T14:00:00Z", published_at: "2026-12-03T14:30:00Z" }]);
+    vi.setSystemTime(new Date("2026-12-03T15:00:00Z"));
+    expect((await exec({ modelo: "fz25" })).status).toBe("ok");
+    vi.setSystemTime(new Date("2027-01-02T20:00:00Z"));
+    expect((await exec({ modelo: "fz25" })).status).toBe("ok");
+    vi.setSystemTime(new Date("2027-01-03T15:00:00Z"));
+    expect(await exec({ modelo: "fz25" })).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
   });
 
   it("usa o limite configurado na organização (libera_cred_table_max_age_days)", async () => {
@@ -148,7 +160,7 @@ describe("consultarLiberaCred", () => {
   });
 
   it("modelo que só existe em programa vencido: indisponivel, nunca cota pela tabela vencida", async () => {
-    const velha = { ...table, id: "t0", programa: "Antigo", vigente_em: "2026-01-08",
+    const velha = { ...table, id: "t0", programa: "Antigo", vigente_em: "2026-01-08", created_at: "2026-01-08T12:00:00Z",
       rows: [{ modelo: "NMAX", valor_base: 20000, entrada_pct: 30, valor_entrada: 6000, parcelas: { "12": 900 } }] };
     mocks.getPublishedLiberaCredTables.mockResolvedValue([table, velha]);
     expect(await exec({ modelo: "nmax" })).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
