@@ -134,3 +134,19 @@ describe("buildToolsForAgent after-hours pending mode", () => {
     expect(t.sendVehiclePhoto).toBeDefined();
   });
 });
+
+describe("buildToolsForAgent tabelas de preço (consórcio / Libera Cred)", () => {
+  it("sem as flags, as chaves são as de antes", () => {
+    const tools = buildToolsForAgent(baseParams);
+    expect(Object.keys(tools)).toEqual(["searchKnowledge", "searchFaq", "searchCatalog", "sendVehiclePhoto", "createTask"]);
+  });
+
+  it("com as duas flags, registra consultarConsorcio e consultarLiberaCred (também no sandbox)", () => {
+    const cfg = { ...baseParams.toolsConfig, consult_consorcio: true, consult_liberacred: true };
+    const real = buildToolsForAgent({ ...baseParams, toolsConfig: cfg });
+    expect(real.consultarConsorcio).toBeDefined();
+    expect(real.consultarLiberaCred).toBeDefined();
+    const sandboxed = buildToolsForAgent({ ...baseParams, sandbox: true, toolsConfig: cfg });
+    expect(Object.keys(sandboxed).sort()).toEqual(Object.keys(real).sort());
+  });
+});

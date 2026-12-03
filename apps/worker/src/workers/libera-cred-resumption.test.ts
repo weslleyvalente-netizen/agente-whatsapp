@@ -87,6 +87,22 @@ describe("runLiberaCredResumptionCheck", () => {
     expect(getOpenLiberaCredPlanPresentedOpportunities).not.toHaveBeenCalled();
   });
 
+  it("passes usePublishedTables only when the agent has consult_liberacred on (off = old path, unchanged)", async () => {
+    getOpenLiberaCredPlanPresentedOpportunities.mockResolvedValue([opportunity()]);
+    getOpenTaskByOpportunityAndType.mockResolvedValue(null);
+    countTaskEventsSince.mockResolvedValue(0);
+    resolveApiKey.mockResolvedValue("key");
+    generateLiberaCredResumptionSuggestion.mockResolvedValue({ description: "msg", outdated: false });
+    createTaskWithDedup.mockResolvedValue({ task: { id: "task-1" }, wasUpdated: false });
+
+    await runLiberaCredResumptionCheck({} as never, org as never, agent as never);
+    await runLiberaCredResumptionCheck({} as never, org as never, { ...agent, tools_config: { consult_liberacred: false } } as never);
+    await runLiberaCredResumptionCheck({} as never, org as never, { ...agent, tools_config: { consult_liberacred: true } } as never);
+
+    const flags = generateLiberaCredResumptionSuggestion.mock.calls.map((c: any[]) => c[0].usePublishedTables);
+    expect(flags).toEqual([false, false, true]);
+  });
+
   it("creates a resumption task for a stalled opportunity with no task open yet", async () => {
     getOpenLiberaCredPlanPresentedOpportunities.mockResolvedValue([opportunity()]);
     getOpenTaskByOpportunityAndType.mockResolvedValue(null);

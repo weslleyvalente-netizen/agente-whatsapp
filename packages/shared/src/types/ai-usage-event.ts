@@ -7,7 +7,8 @@ export type AiUsageSource =
   | "image_description"
   | "import_suggestion"
   | "task_followup_suggestion"
-  | "seller_message_suggestion";
+  | "seller_message_suggestion"
+  | "liberacred_import";
 
 export interface AiUsageEvent {
   id: string;
