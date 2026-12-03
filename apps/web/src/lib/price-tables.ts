@@ -1,5 +1,11 @@
 import { apiFetch } from "@/lib/api";
-import { formatBRL, parseBrNumber, priceTableSettingsSchema } from "@aula-agente/shared";
+import {
+  formatBRL,
+  isLiberaCredTableExpired,
+  liberaCredTableValidUntil,
+  parseBrNumber,
+  priceTableSettingsSchema,
+} from "@aula-agente/shared";
 import type {
   ConsorcioQuote,
   ConsorcioRule,
@@ -165,10 +171,23 @@ export const createRule = (org: string, input: ConsorcioRuleInput): Promise<Cons
 export const updateRule = (org: string, id: string, input: ConsorcioRuleInput): Promise<ConsorcioRule> => apiFetch(`${base(org)}/consorcio/rules/${id}`, json("PATCH", input));
 export const deleteRule = (org: string, id: string): Promise<null> => apiFetch(`${base(org)}/consorcio/rules/${id}`, { method: "DELETE" });
 export const saveSettings = (org: string, s: PriceTableSettings): Promise<PriceTableSettings> => apiFetch(`${base(org)}/settings`, json("PUT", s));
-export const previewConsorcio = (org: string, body: { modelo?: string; produto?: string; credito_desejado?: number; prazo?: number }): Promise<ConsorcioQuote> =>
+export const previewConsorcio = (org: string, body: { modelo?: string; produto?: string; credito_desejado?: number; prazo?: number }): Promise<ConsorcioQuote | { status: "ambiguo"; coleta: string; modelos_possiveis: string[] }> =>
   apiFetch(`${base(org)}/consorcio/preview`, json("POST", body));
 
-export const listLiberaCred = (org: string): Promise<{ tables: LiberaCredTable[] }> => apiFetch(`${base(org)}/liberacred`);
+export const listLiberaCred = (org: string): Promise<{ tables: LiberaCredTable[]; max_age_days?: number }> => apiFetch(`${base(org)}/liberacred`);
+
+/**
+ * Até quando uma tabela vale para a MarIAna: conta só a partir da vigência do documento (publicar não renova).
+ * Sem vigência: vencida.
+ */
+export function liberaCredValidity(
+  vigenteEm: string | null,
+  maxAgeDays: number,
+  todayISO: string,
+): { expired: boolean; until: string | null } {
+  if (!vigenteEm || !/^\d{4}-\d{2}-\d{2}$/.test(vigenteEm)) return { expired: true, until: null };
+  return { expired: isLiberaCredTableExpired(vigenteEm, todayISO, maxAgeDays), until: liberaCredTableValidUntil(vigenteEm, maxAgeDays) };
+}
 export function importLiberaCredPdf(org: string, file: File): Promise<LiberaCredTable> {
   const form = new FormData();
   form.append("file", file);

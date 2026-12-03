@@ -13,8 +13,7 @@ import {
   programaWarning,
   publishBlockers,
   ruleWarning,
-  type LiberaCredTable,
-} from "./price-tables";
+  type LiberaCredTable, liberaCredValidity } from "./price-tables";
 
 const base: LiberaCredTable = {
   id: "t1",
@@ -147,4 +146,12 @@ describe("parseDecimal", () => {
     expect(parseDecimal("abc")).toBeNull();
     expect(parseDecimal("")).toBeNull();
   });
+});
+
+describe("liberaCredValidity", () => {
+  it("conta da vigência: 23/09 + 30 dias vence em 23/10; em 03/12 está vencida", () => {
+    expect(liberaCredValidity("2026-09-23", 30, "2026-12-03")).toEqual({ expired: true, until: "2026-10-23" });
+    expect(liberaCredValidity("2026-11-20", 30, "2026-12-03")).toEqual({ expired: false, until: "2026-12-20" });
+  });
+  it("sem vigência: vencida", () => expect(liberaCredValidity(null, 30, "2026-12-03")).toEqual({ expired: true, until: null }));
 });

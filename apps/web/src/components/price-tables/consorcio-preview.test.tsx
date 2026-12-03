@@ -25,4 +25,9 @@ describe("QuoteView", () => {
     const out = renderToStaticMarkup(<QuoteView quote={quote} />);
     expect(out).toContain("R$ 26.600,00 (crédito cheio R$ 38.000,00)");
   });
+  it("ambíguo: lista os modelos possíveis, sem valores", () => {
+    const out = renderToStaticMarkup(<QuoteView quote={{ status: "ambiguo", coleta: "coleta de 02/12 às 08:13", modelos_possiveis: ["Factor 150 DX", "Factor 150 ED"] }} />);
+    expect(out).toContain("Factor 150 DX, Factor 150 ED");
+    expect(out).not.toContain("R$");
+  });
 });

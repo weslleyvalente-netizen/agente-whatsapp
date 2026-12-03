@@ -32,7 +32,12 @@ function Itens({ itens }: { itens: (ConsorcioQuoteItem & { credito_cheio?: numbe
   );
 }
 
-export function QuoteView({ quote }: { quote: ConsorcioQuote }) {
+export type PreviewResult = ConsorcioQuote | { status: "ambiguo"; coleta: string; modelos_possiveis: string[] };
+
+export function QuoteView({ quote }: { quote: PreviewResult }) {
+  if (quote.status === "ambiguo") {
+    return <p className="text-sm">Mais de um modelo possível: a MarIAna pergunta ao cliente qual destes antes de cotar — {quote.modelos_possiveis.join(", ")}.</p>;
+  }
   if (quote.status !== "ok") return <p className="text-sm">{STATUS_TEXT[quote.status] ?? quote.status}</p>;
   return (
     <div className="space-y-3 text-sm">
@@ -54,7 +59,7 @@ export function QuoteView({ quote }: { quote: ConsorcioQuote }) {
 export function ConsorcioPreview({ organizationId, rules }: { organizationId: string; rules: RuleView[] }) {
   const active = rules.filter((r) => r.ativo);
   const [modelo, setModelo] = useState("");
-  const [quote, setQuote] = useState<ConsorcioQuote | null>(null);
+  const [quote, setQuote] = useState<PreviewResult | null>(null);
   const [loading, setLoading] = useState(false);
 
   async function run() {

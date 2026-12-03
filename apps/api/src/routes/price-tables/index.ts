@@ -2,8 +2,8 @@ import {randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import multipart from '@fastify/multipart';
 import {z} from 'zod';
-import {consorcioRuleInputSchema,priceTableSettingsSchema,isColetaStale,liberaCredDraftUpdateSchema,checkLiberaCredDraft} from '@aula-agente/shared';
-import {listLiberaCredTables,getPublishedLiberaCredTables,getLiberaCredTable,createLiberaCredDraft,replaceLiberaCredDraft,publishLiberaCredTable,archiveLiberaCredTable,getAdminClient,listConsorcioRules,insertConsorcioRule,updateConsorcioRule,deleteConsorcioRule,getPriceTableSettings,upsertPriceTableSettings,listUnmatchedConsorcioQueries} from '@aula-agente/database';
+import {consorcioRuleInputSchema,priceTableSettingsSchema,isColetaStale,liberaCredDraftUpdateSchema,checkLiberaCredDraft,DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG} from '@aula-agente/shared';
+import {listLiberaCredTables,getPublishedLiberaCredTables,getLiberaCredTable,createLiberaCredDraft,replaceLiberaCredDraft,publishLiberaCredTable,archiveLiberaCredTable,getAdminClient,listConsorcioRules,insertConsorcioRule,updateConsorcioRule,deleteConsorcioRule,getPriceTableSettings,upsertPriceTableSettings,listUnmatchedConsorcioQueries,getOrganizationById} from '@aula-agente/database';
 import {getColetaSnapshot,resolveConsorcioQuote} from '@aula-agente/agent-runtime';
 import {authMiddleware} from '../../middleware/auth.js';
 import {isManager} from '../../lib/lead-visibility.js';
@@ -106,7 +106,15 @@ export default async function priceTablesRoutes(app:FastifyInstance){
  }
  const tableId=(req:FastifyRequest<{Params:Params}>)=>uuid.safeParse(req.params.tableId).success?req.params.tableId!:null;
 
- app.get<{Params:Params}>(lc,async(req)=>({tables:await listLiberaCredTables(db(),req.params.organizationId)}));
+ // Limite de validade (dias contados da vigência do documento) que a MarIAna usa; a tela mostra até quando cada tabela vale.
+ async function liberaCredMaxAgeDays(org:string){
+  try{const v=(await getOrganizationById(db(),org))?.settings?.libera_cred_table_max_age_days;if(typeof v==='number'&&Number.isFinite(v)&&v>0)return v;}catch{/* usa o padrão */}
+  return DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.table_max_age_days;
+ }
+ app.get<{Params:Params}>(lc,async(req)=>{
+  const [tables,max_age_days]=await Promise.all([listLiberaCredTables(db(),req.params.organizationId),liberaCredMaxAgeDays(req.params.organizationId)]);
+  return {tables,max_age_days};
+ });
 
  app.post<{Params:Params}>(lc+'/import',async(req,reply)=>{
   const org=req.params.organizationId;

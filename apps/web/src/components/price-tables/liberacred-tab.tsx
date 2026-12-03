@@ -13,11 +13,13 @@ import {
   listLiberaCred, type LiberaCredTable,
 } from "@/lib/price-tables";
 import { LiberaCredReview } from "./liberacred-review";
+import { ValidityNote } from "./liberacred-validity";
 
 const STATUS: Record<LiberaCredTable["status"], string> = { draft: "Rascunho", published: "Vigente", archived: "Arquivada" };
 
 export function LiberaCredTab({ organizationId }: { organizationId: string }) {
   const [tables, setTables] = useState<LiberaCredTable[] | null>(null);
+  const [maxAgeDays, setMaxAgeDays] = useState(30);
   const [error, setError] = useState<string | null>(null);
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -32,7 +34,7 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
   useEffect(() => {
     let alive = true;
     listLiberaCred(organizationId)
-      .then((r) => { if (alive) { setTables(r.tables); setError(null); } })
+      .then((r) => { if (alive) { setTables(r.tables); if (r.max_age_days) setMaxAgeDays(r.max_age_days); setError(null); } })
       .catch((e) => { if (alive) setError(errMsg(e)); });
     return () => { alive = false; };
   }, [organizationId, tick]);
@@ -115,9 +117,12 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
           {published.length === 0 && <p className="text-muted-foreground">Nenhuma tabela publicada. A MarIAna não responde valores do Libera Cred até haver uma.</p>}
           {published.map((t) => (
             <div key={t.id} className="flex flex-wrap items-center justify-between gap-2">
-              <p>
-                <strong>{t.programa}</strong>: tabela de {formatDateBR(t.vigente_em)} · publicada em {formatDateTimeBR(t.published_at)} · {countModelos(t.rows)} modelos
-              </p>
+              <div>
+                <p>
+                  <strong>{t.programa}</strong>: tabela de {formatDateBR(t.vigente_em)} · publicada em {formatDateTimeBR(t.published_at)} · {countModelos(t.rows)} modelos
+                </p>
+                <ValidityNote vigenteEm={t.vigente_em} maxAgeDays={maxAgeDays} />
+              </div>
               <Button size="sm" variant="ghost" disabled={archivingId !== null} onClick={() => archive(t)}>
                 {archivingId === t.id ? "Arquivando…" : "Arquivar"}
               </Button>
@@ -142,6 +147,7 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
 
       {reviewing && reviewing.status === "draft" && (
         <LiberaCredReview
+          maxAgeDays={maxAgeDays}
           key={reviewing.id}
           organizationId={organizationId}
           table={reviewing}

@@ -12,6 +12,7 @@ import {
   canPublish, errMsg, formatDecimalBR, getTablePdfUrl, parseDecimal, programaWarning, publishBlockers, publishDraft, saveDraft,
   type LiberaCredTable,
 } from "@/lib/price-tables";
+import { ValidityNote } from "./liberacred-validity";
 import { LiberaCredGrid, type RowForm } from "./liberacred-grid";
 
 const toForm = (t: LiberaCredTable): RowForm[] =>
@@ -29,6 +30,8 @@ const prazosOf = (rows: RowForm[], extra: string[]) =>
 interface Props {
   organizationId: string;
   table: LiberaCredTable;
+  /** Limite de validade (dias contados da vigência) usado pela MarIAna. */
+  maxAgeDays?: number;
   /** Tabelas vigentes agora, para sugerir o programa e avisar quando esta vai ficar vigente junto. */
   published: LiberaCredTable[];
   onChanged: (t: LiberaCredTable) => void;
@@ -36,7 +39,7 @@ interface Props {
   onClose: () => void;
 }
 
-export function LiberaCredReview({ organizationId, table, published, onChanged, onPublished, onClose }: Props) {
+export function LiberaCredReview({ organizationId, table, published, maxAgeDays = 30, onChanged, onPublished, onClose }: Props) {
   const [rows, setRows] = useState<RowForm[]>(() => toForm(table));
   const [extraPrazos, setExtraPrazos] = useState<string[]>([]);
   const [conditions, setConditions] = useState(table.conditions_text);
@@ -149,7 +152,7 @@ export function LiberaCredReview({ organizationId, table, published, onChanged, 
                 </datalist>
                 <p className="text-xs text-muted-foreground">Use o mesmo nome da tabela vigente para substituí-la ao publicar.</p>
               </div>
-              <div className="space-y-1"><Label htmlFor="lc-vigente">Vigente em</Label><Input id="lc-vigente" type="date" value={vigente} onChange={(e) => edit(setVigente)(e.target.value)} /></div>
+              <div className="space-y-1"><Label htmlFor="lc-vigente">Vigente em</Label><Input id="lc-vigente" type="date" value={vigente} onChange={(e) => edit(setVigente)(e.target.value)} />{vigente && <div className="text-xs"><ValidityNote vigenteEm={vigente} maxAgeDays={maxAgeDays} /></div>}</div>
             </div>
             <LiberaCredGrid rows={rows} prazos={prazos} flags={rowFlags} acknowledged={acknowledged} disabled={busy} onChange={edit(setRows)} onAddPrazo={addPrazo} />
           </div>

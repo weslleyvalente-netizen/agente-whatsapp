@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import {describe,it,expect,vi,beforeEach} from 'vitest';
 const org='00000000-0000-0000-0000-000000000001',tid='00000000-0000-0000-0000-0000000000aa';
 const st=vi.hoisted(()=>({
- role:'owner',table:null as any,published:[] as any[],
+ role:'owner',table:null as any,published:[] as any[],orgSettings:{} as any,orgErr:false,
  extract:vi.fn(),create:vi.fn(),replace:vi.fn(),publish:vi.fn(),upload:vi.fn(),remove:vi.fn(),sign:vi.fn(),archive:vi.fn(),
  publishErr:null as any,
 }));
@@ -13,6 +13,7 @@ vi.mock('@aula-agente/database',()=>({
  getAdminClient:()=>({storage:{from:()=>({upload:st.upload,remove:st.remove,createSignedUrl:st.sign})}}),
  getPriceTableSettings:async()=>({liberacred_change_alert_pct:15}),
  listLiberaCredTables:async()=>[st.table],
+ getOrganizationById:async()=>{if(st.orgErr)throw new Error('x');return {settings:st.orgSettings};},
  getPublishedLiberaCredTables:async()=>st.published,
  getLiberaCredTable:async()=>st.table,
  createLiberaCredDraft:async(...a:any[])=>{st.create(...a);return {id:tid,status:'draft',...a[2]};},
@@ -30,11 +31,15 @@ async function upload(type:string,content:string|Buffer){const m=multipart(type,
 const upd=(over:any={})=>({programa:'Libera Cred 12x/18x',vigente_em:'2026-01-08',conditions_text:'x',rows:[row()],acknowledged_flags:[],...over});
 
 describe('liberacred rotas',()=>{
- beforeEach(()=>{st.role='owner';st.table=draft();st.published=[];st.publishErr=null;Object.values(st).forEach((v:any)=>v?.mockReset?.());
+ beforeEach(()=>{st.role='owner';st.table=draft();st.published=[];st.publishErr=null;st.orgSettings={};st.orgErr=false;Object.values(st).forEach((v:any)=>v?.mockReset?.());
   st.upload.mockResolvedValue({error:null});st.remove.mockResolvedValue({error:null});st.sign.mockResolvedValue({data:{signedUrl:'https://s/x'},error:null});
   st.extract.mockResolvedValue({extraction:{programa:'Libera Cred 12x/18x',vigente_em:'2026-01-08',conditions_text:'r',rows:[row()]},flags:[]});});
  it('403 para não-gestor',async()=>{st.role='member';expect((await call('GET','')).statusCode).toBe(403);});
- it('GET lista',async()=>{const r=await call('GET','');expect(r.statusCode).toBe(200);expect(r.json().tables).toHaveLength(1);});
+ it('GET lista',async()=>{const r=await call('GET','');expect(r.statusCode).toBe(200);expect(r.json().tables).toHaveLength(1);expect(r.json().max_age_days).toBe(30);});
+ it('GET devolve o limite de validade configurado; erro ao ler = padrão 30',async()=>{
+  st.orgSettings={libera_cred_table_max_age_days:45};expect((await call('GET','')).json().max_age_days).toBe(45);
+  st.orgErr=true;expect((await call('GET','')).json().max_age_days).toBe(30);
+ });
  it('upload de text/plain → 400',async()=>{const r=await upload('text/plain','oi');expect(r.statusCode).toBe(400);expect(r.json().error).toBe('Envie um arquivo PDF');expect(st.upload).not.toHaveBeenCalled();});
  it('upload acima de 20 MB → 413',async()=>{const r=await upload('application/pdf',Buffer.concat([Buffer.from('%PDF-1.4'),Buffer.alloc(21*1024*1024)]));expect(r.statusCode).toBe(413);expect(r.json().error).toBe('Arquivo maior que 20 MB');expect(st.upload).not.toHaveBeenCalled();});
  it('campo com outro nome → 400',async()=>{const m=multipart('application/pdf','%PDF-1.4 x','t.pdf','outro');const r=await call('POST','/import',m.payload,m.headers);expect(r.statusCode).toBe(400);expect(r.json().error).toBe('Envie um arquivo PDF');});
