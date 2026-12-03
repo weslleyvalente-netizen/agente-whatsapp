@@ -217,7 +217,7 @@ ALTER TABLE ai_usage_events
 -- Só entra quando a organização ainda não tem nenhuma regra: rodar o arquivo de novo não recria regras que o dono apagou.
 INSERT INTO public.consorcio_model_rules (organization_id, label, aliases, site_bem, produto, observacao, ativo)
 SELECT v.* FROM (VALUES
-  ('cf01d00d-77f9-42bf-afd7-f22819f201c8'::uuid, 'Factor 150 ED', ARRAY['factor 150','factor ed','factor'], 'FACTOR 150 ED - 110% TOP', 'Motocicletas', NULL, true),
+  ('cf01d00d-77f9-42bf-afd7-f22819f201c8'::uuid, 'Factor 150 ED', ARRAY['factor ed','factor 150 ed'], 'FACTOR 150 ED - 110% TOP', 'Motocicletas', NULL, true),
   ('cf01d00d-77f9-42bf-afd7-f22819f201c8', 'Factor 150 DX', ARRAY['factor dx','factor 150 dx'], 'FACTOR 150 DX - 110% TOP', 'Motocicletas', NULL, true),
   ('cf01d00d-77f9-42bf-afd7-f22819f201c8', 'Aerox', ARRAY['aerox'], 'AEROX ABS CONNECTED – 110% TOP', 'Motocicletas', NULL, true),
   ('cf01d00d-77f9-42bf-afd7-f22819f201c8', 'Neos', ARRAY['neos'], 'NEOS CONNECTED - 110%', 'Motocicletas', NULL, true),
