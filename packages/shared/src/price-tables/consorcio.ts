@@ -32,6 +32,7 @@ export interface ConsorcioQuoteItem {
   reajuste: "IPCA" | null;
 }
 
+/** Na cota reduzida, valor_credito é o crédito considerado até a contemplação (igual a credito_ate_contemplacao). */
 export interface ReducedQuoteItem extends ConsorcioQuoteItem {
   credito_ate_contemplacao: number;
   credito_cheio: number;
@@ -47,6 +48,8 @@ export type ConsorcioQuote =
       menor_parcela: ConsorcioQuoteItem | null;
       parcela_reduzida_ate_contemplacao: null | { aviso: string; itens: ReducedQuoteItem[] };
       observacao: string | null;
+      /** Só vem quando o cliente pediu um prazo: false = nenhum prazo a até 3 meses do pedido; os itens trazem o mais próximo. */
+      prazo_solicitado_disponivel?: boolean;
     }
   | { status: "sem_regra" | "bem_sem_vagas" | "indisponivel"; coleta?: string };
 
@@ -137,11 +140,26 @@ function cheapestByPrazo(rows: ColetaCredito[]): Map<number, ColetaCredito> {
   return m;
 }
 
-/** Prazos escolhidos: um por alvo (mais próximo dentro da tolerância; empate = menor prazo). Sem alvos, o menor prazo. */
-function pickRows(rows: ColetaCredito[], targets: number[], tolerance: number): ColetaCredito[] {
+/** Prazo disponível mais próximo do alvo (prazos em ordem crescente; empate = menor prazo). */
+function nearestPrazo(prazos: number[], target: number): number {
+  let best = prazos[0]!;
+  for (const p of prazos) if (Math.abs(p - target) < Math.abs(best - target)) best = p;
+  return best;
+}
+
+/**
+ * Prazos escolhidos: um por alvo (mais próximo dentro da tolerância; empate = menor prazo).
+ * Nenhum alvo dentro da tolerância: o prazo mais próximo do `fallbackTarget` (prazo pedido pelo cliente) ou, sem ele, o menor prazo.
+ */
+function pickRows(
+  rows: ColetaCredito[],
+  targets: number[],
+  tolerance: number,
+  fallbackTarget?: number,
+): { rows: ColetaCredito[]; withinTolerance: boolean } {
   const byPrazo = cheapestByPrazo(rows);
   const prazos = [...byPrazo.keys()].sort((a, b) => a - b);
-  if (prazos.length === 0) return [];
+  if (prazos.length === 0) return { rows: [], withinTolerance: false };
   const chosen = new Set<number>();
   for (const t of targets) {
     let best: number | null = null;
@@ -152,8 +170,9 @@ function pickRows(rows: ColetaCredito[], targets: number[], tolerance: number): 
     }
     if (best !== null) chosen.add(best);
   }
-  if (chosen.size === 0) chosen.add(prazos[0]!);
-  return [...chosen].sort((a, b) => a - b).map((p) => byPrazo.get(p)!);
+  const withinTolerance = chosen.size > 0;
+  if (!withinTolerance) chosen.add(fallbackTarget != null ? nearestPrazo(prazos, fallbackTarget) : prazos[0]!);
+  return { rows: [...chosen].sort((a, b) => a - b).map((p) => byPrazo.get(p)!), withinTolerance };
 }
 
 function toItem(r: ColetaCredito): ConsorcioQuoteItem {
@@ -170,9 +189,12 @@ function toItem(r: ColetaCredito): ConsorcioQuoteItem {
 }
 
 function toReduced(r: ColetaCredito): ReducedQuoteItem {
+  const ateContemplacao = r.valor_credito_efetivo ?? r.valor_credito;
   return {
     ...toItem(r),
-    credito_ate_contemplacao: r.valor_credito_efetivo ?? r.valor_credito,
+    // O campo genérico nunca carrega o crédito cheio: até a contemplação vale o efetivo.
+    valor_credito: ateContemplacao,
+    credito_ate_contemplacao: ateContemplacao,
     credito_cheio: r.valor_credito,
   };
 }
@@ -190,6 +212,8 @@ export function buildConsorcioQuote(
     reducedNotice: string;
     coletaLabel: string;
     observacao?: string | null;
+    /** Prazo pedido pelo cliente: substitui os alvos e, se não houver prazo a até `toleranceMonths`, usa o mais próximo. */
+    prazoSolicitado?: number;
   },
 ): ConsorcioQuote {
   const mine = rows.filter((r) => r.bem === bem && r.vagas > 0);
@@ -198,11 +222,15 @@ export function buildConsorcioQuote(
   const normal = mine.filter((r) => r.valor_credito_efetivo == null);
   const reduced = mine.filter((r) => r.valor_credito_efetivo != null);
 
-  const itens = pickRows(normal, opts.targets, opts.toleranceMonths).map(toItem);
-  const reducedItens = pickRows(reduced, opts.targets, opts.toleranceMonths).map(toReduced);
+  const pedido = opts.prazoSolicitado;
+  const targets = pedido != null ? [pedido] : opts.targets;
+  const normalPick = pickRows(normal, targets, opts.toleranceMonths, pedido);
+  const reducedPick = pickRows(reduced, targets, opts.toleranceMonths, pedido);
+  const itens = normalPick.rows.map(toItem);
+  const reducedItens = reducedPick.rows.map(toReduced);
   // Reduzida sem alvos: todas, uma por prazo.
   const reducedAll =
-    opts.targets.length === 0
+    targets.length === 0
       ? [...cheapestByPrazo(reduced).values()].sort((a, b) => a.prazo_contratado - b.prazo_contratado).map(toReduced)
       : reducedItens;
 
@@ -220,7 +248,7 @@ export function buildConsorcioQuote(
           itens: reducedAll,
         };
 
-  return {
+  const quote: ConsorcioQuote = {
     status: "ok",
     bem,
     produto: mine[0]!.produto,
@@ -230,4 +258,10 @@ export function buildConsorcioQuote(
     parcela_reduzida_ate_contemplacao,
     observacao: opts.observacao ?? null,
   };
+  if (pedido != null) {
+    // Disponível só se cada bloco com linhas achou um prazo dentro da tolerância.
+    quote.prazo_solicitado_disponivel =
+      (normal.length === 0 || normalPick.withinTolerance) && (reduced.length === 0 || reducedPick.withinTolerance);
+  }
+  return quote;
 }

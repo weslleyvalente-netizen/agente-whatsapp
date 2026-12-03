@@ -66,6 +66,9 @@ describe("buildConsorcioQuote", () => {
       credito_cheio: 38000,
       reajuste: "IPCA",
     });
+    // Campo genérico valor_credito nunca carrega o crédito cheio numa cota reduzida.
+    for (const i of q.parcela_reduzida_ate_contemplacao!.itens) expect(i.valor_credito).toBe(i.credito_ate_contemplacao);
+    expect(q.parcela_reduzida_ate_contemplacao!.itens[0]!.valor_credito).toBe(26600);
     expect(q.parcela_reduzida_ate_contemplacao!.aviso).toContain("R$ 26.600,00");
     expect(q.parcela_reduzida_ate_contemplacao!.aviso).toContain("R$ 38.000,00");
   });
@@ -86,6 +89,24 @@ describe("buildConsorcioQuote", () => {
     const q = ok(buildConsorcioQuote(rows, "FACTOR 150 ED - 110% TOP", { ...opts, targets: [], observacao: "obs" }));
     expect(q.observacao).toBe("obs");
     expect(q.itens.map((i) => [i.prazo, i.parcela])).toEqual([[20, 1356.01]]);
+  });
+
+  it("prazo pedido indisponível: devolve o prazo disponível mais próximo e marca prazo_solicitado_disponivel false", () => {
+    // MT-03: prazos 36..72; 100 meses está a mais de 3 meses de qualquer um. O mais próximo é 72 (não o menor, 36).
+    const q = ok(buildConsorcioQuote(rows, "MT 03 ABS CONNECTED - TOP 110%", { ...opts, prazoSolicitado: 100 }));
+    expect(q.itens.map((i) => i.prazo)).toEqual([72]);
+    expect(q.prazo_solicitado_disponivel).toBe(false);
+  });
+
+  it("prazo pedido disponível (dentro da tolerância): prazo_solicitado_disponivel true", () => {
+    const q = ok(buildConsorcioQuote(rows, "MT 03 ABS CONNECTED - TOP 110%", { ...opts, prazoSolicitado: 46 }));
+    expect(q.itens.map((i) => i.prazo)).toEqual([47]);
+    expect(q.prazo_solicitado_disponivel).toBe(true);
+  });
+
+  it("sem prazo pedido: prazo_solicitado_disponivel ausente", () => {
+    const q = ok(buildConsorcioQuote(rows, "MT 03 ABS CONNECTED - TOP 110%", opts));
+    expect(q).not.toHaveProperty("prazo_solicitado_disponivel");
   });
 });
 

@@ -47,6 +47,17 @@ describe("settings e tools", () => {
     expect(priceTableSettingsSchema.parse(DEFAULT_PRICE_TABLE_SETTINGS)).toEqual(DEFAULT_PRICE_TABLE_SETTINGS);
     expect(DEFAULT_PRICE_TABLE_SETTINGS.consorcio_max_age_hours).toBe(36);
   });
+  it("aviso da cota reduzida precisa dos dois marcadores", () => {
+    const semCheio = { ...DEFAULT_PRICE_TABLE_SETTINGS, reduced_quota_notice: "Crédito até a contemplação: {credito_ate_contemplacao}." };
+    const r = priceTableSettingsSchema.safeParse(semCheio);
+    expect(r.success).toBe(false);
+    expect(r.error!.issues[0]!.path).toEqual(["reduced_quota_notice"]);
+    expect(r.error!.issues[0]!.message).toBe("O aviso precisa conter os marcadores {credito_ate_contemplacao} e {credito_cheio}.");
+    const semAte = { ...DEFAULT_PRICE_TABLE_SETTINGS, reduced_quota_notice: "Crédito cheio do plano: {credito_cheio}." };
+    expect(priceTableSettingsSchema.safeParse(semAte).success).toBe(false);
+    const ok = { ...DEFAULT_PRICE_TABLE_SETTINGS, reduced_quota_notice: "Até: {credito_ate_contemplacao}; cheio: {credito_cheio}." };
+    expect(priceTableSettingsSchema.safeParse(ok).success).toBe(true);
+  });
   it("toolsConfigSchema liga as consultas desligadas por padrão", () => {
     const t = toolsConfigSchema.parse({});
     expect(t.consult_consorcio).toBe(false);

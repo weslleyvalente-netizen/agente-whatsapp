@@ -37,10 +37,18 @@ export const consorcioRuleInputSchema = z.object({
 });
 export type ConsorcioRuleInput = z.infer<typeof consorcioRuleInputSchema>;
 
+export const REDUCED_NOTICE_PLACEHOLDERS_MESSAGE =
+  "O aviso precisa conter os marcadores {credito_ate_contemplacao} e {credito_cheio}.";
+
 export const priceTableSettingsSchema = z.object({
   consorcio_prazos: z.record(z.string(), z.array(z.number().int().positive())),
   consorcio_max_age_hours: z.number().int().min(1).max(168),
-  reduced_quota_notice: z.string().min(10),
+  reduced_quota_notice: z
+    .string()
+    .min(10)
+    .refine((t) => t.includes("{credito_ate_contemplacao}") && t.includes("{credito_cheio}"), {
+      message: REDUCED_NOTICE_PLACEHOLDERS_MESSAGE,
+    }),
   liberacred_change_alert_pct: z.number().positive(),
 });
 export type PriceTableSettings = z.infer<typeof priceTableSettingsSchema>;
