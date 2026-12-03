@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { formatBRL, type ConsorcioQuote, type ConsorcioQuoteItem } from "@aula-agente/shared";
-import { errMsg, previewConsorcio, type RuleView } from "@/lib/price-tables";
+import { errMsg, formatCreditoCell, previewConsorcio, type RuleView } from "@/lib/price-tables";
 
 const STATUS_TEXT: Record<string, string> = {
   sem_regra: "Sem regra para esse modelo.",
@@ -13,7 +13,8 @@ const STATUS_TEXT: Record<string, string> = {
   indisponivel: "Dados do site indisponíveis ou desatualizados.",
 };
 
-function Itens({ itens }: { itens: ConsorcioQuoteItem[] }) {
+// Na cota reduzida, valor_credito já é o crédito até a contemplação; credito_cheio vem à parte.
+function Itens({ itens }: { itens: (ConsorcioQuoteItem & { credito_cheio?: number })[] }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-sm">
@@ -21,7 +22,7 @@ function Itens({ itens }: { itens: ConsorcioQuoteItem[] }) {
         <tbody>
           {itens.map((i) => (
             <tr key={`${i.grupo}-${i.prazo}-${i.parcela}`} className="border-t">
-              <td className="pr-3">{i.prazo}x</td><td className="pr-3">{formatBRL(i.parcela)}</td><td className="pr-3">{formatBRL(i.valor_credito)}</td>
+              <td className="pr-3">{i.prazo}x</td><td className="pr-3">{formatBRL(i.parcela)}</td><td className="pr-3">{formatCreditoCell(i)}</td>
               <td className="pr-3">{i.taxa_adm_pct}%</td><td className="pr-3">{i.tipo_venda}{i.reajuste ? ` · ${i.reajuste}` : ""}</td><td className="pr-3">{i.grupo}</td><td>{i.vagas}</td>
             </tr>
           ))}
@@ -31,11 +32,11 @@ function Itens({ itens }: { itens: ConsorcioQuoteItem[] }) {
   );
 }
 
-function QuoteView({ quote }: { quote: ConsorcioQuote }) {
+export function QuoteView({ quote }: { quote: ConsorcioQuote }) {
   if (quote.status !== "ok") return <p className="text-sm">{STATUS_TEXT[quote.status] ?? quote.status}</p>;
   return (
     <div className="space-y-3 text-sm">
-      <p><strong>{quote.bem}</strong> · {quote.produto} · coleta {quote.coleta}</p>
+      <p><strong>{quote.bem}</strong> · {quote.produto} · {quote.coleta}</p>
       <Itens itens={quote.itens} />
       {quote.menor_parcela && <p>Menor parcela: <strong>{formatBRL(quote.menor_parcela.parcela)}</strong> em {quote.menor_parcela.prazo}x</p>}
       {quote.parcela_reduzida_ate_contemplacao && (

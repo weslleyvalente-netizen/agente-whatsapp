@@ -9,7 +9,8 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import type { LiberaCredDraftUpdate, LiberaCredFlag } from "@aula-agente/shared";
 import {
-  canPublish, errMsg, formatDecimalBR, getTablePdfUrl, parseDecimal, pendingFlags, publishDraft, saveDraft, type LiberaCredTable,
+  canPublish, errMsg, formatDecimalBR, getTablePdfUrl, parseDecimal, programaWarning, publishBlockers, publishDraft, saveDraft,
+  type LiberaCredTable,
 } from "@/lib/price-tables";
 import { LiberaCredGrid, type RowForm } from "./liberacred-grid";
 
@@ -28,12 +29,14 @@ const prazosOf = (rows: RowForm[], extra: string[]) =>
 interface Props {
   organizationId: string;
   table: LiberaCredTable;
+  /** Tabelas vigentes agora, para sugerir o programa e avisar quando esta vai ficar vigente junto. */
+  published: LiberaCredTable[];
   onChanged: (t: LiberaCredTable) => void;
   onPublished: () => void;
   onClose: () => void;
 }
 
-export function LiberaCredReview({ organizationId, table, onChanged, onPublished, onClose }: Props) {
+export function LiberaCredReview({ organizationId, table, published, onChanged, onPublished, onClose }: Props) {
   const [rows, setRows] = useState<RowForm[]>(() => toForm(table));
   const [extraPrazos, setExtraPrazos] = useState<string[]>([]);
   const [conditions, setConditions] = useState(table.conditions_text);
@@ -52,7 +55,8 @@ export function LiberaCredReview({ organizationId, table, onChanged, onPublished
 
   const prazos = useMemo(() => prazosOf(rows, extraPrazos), [rows, extraPrazos]);
   const acknowledged = useMemo(() => new Set(table.acknowledged_flags), [table.acknowledged_flags]);
-  const pending = pendingFlags(table);
+  const blockers = publishBlockers(table);
+  const warnPrograma = programaWarning(programa, published);
   const edit = <T,>(set: (v: T) => void) => (v: T) => { set(v); setDirty(true); };
 
   function buildPayload(ack: string[]): LiberaCredDraftUpdate | null {
@@ -137,7 +141,14 @@ export function LiberaCredReview({ organizationId, table, onChanged, onPublished
           {pdfUrl && <iframe title="PDF original" src={pdfUrl} className="h-[32rem] w-full rounded-md border" />}
           <div className="space-y-3">
             <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-1"><Label htmlFor="lc-programa">Programa</Label><Input id="lc-programa" value={programa} onChange={(e) => edit(setPrograma)(e.target.value)} /></div>
+              <div className="space-y-1">
+                <Label htmlFor="lc-programa">Programa</Label>
+                <Input id="lc-programa" list="lc-programas-vigentes" value={programa} onChange={(e) => edit(setPrograma)(e.target.value)} />
+                <datalist id="lc-programas-vigentes">
+                  {[...new Set(published.map((t) => t.programa))].map((p) => <option key={p} value={p} />)}
+                </datalist>
+                <p className="text-xs text-muted-foreground">Use o mesmo nome da tabela vigente para substituí-la ao publicar.</p>
+              </div>
               <div className="space-y-1"><Label htmlFor="lc-vigente">Vigente em</Label><Input id="lc-vigente" type="date" value={vigente} onChange={(e) => edit(setVigente)(e.target.value)} /></div>
             </div>
             <LiberaCredGrid rows={rows} prazos={prazos} flags={rowFlags} acknowledged={acknowledged} disabled={busy} onChange={edit(setRows)} onAddPrazo={addPrazo} />
@@ -165,9 +176,11 @@ export function LiberaCredReview({ organizationId, table, onChanged, onPublished
           })}
         </div>
 
+        {warnPrograma && <p className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm dark:bg-amber-950/30" role="status">{warnPrograma}</p>}
+
         <div className="flex flex-wrap items-center justify-end gap-2">
           {dirty && <span className="text-sm text-amber-600">Alterações não salvas: salve para refazer as conferências.</span>}
-          {!dirty && pending.length > 0 && <span className="text-sm text-muted-foreground">{pending.length} pendência(s) antes de publicar.</span>}
+          {!dirty && blockers.length > 0 && <span className="text-sm text-muted-foreground">Para publicar: {blockers.join(" ")}</span>}
           <Button variant="outline" disabled={busy || !dirty} onClick={() => save()}>Salvar e conferir</Button>
           <Button disabled={busy || dirty || !canPublish(table)} onClick={publish}>Publicar</Button>
         </div>

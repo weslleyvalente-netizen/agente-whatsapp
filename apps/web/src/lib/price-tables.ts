@@ -1,5 +1,5 @@
 import { apiFetch } from "@/lib/api";
-import { parseBrNumber } from "@aula-agente/shared";
+import { formatBRL, parseBrNumber, priceTableSettingsSchema } from "@aula-agente/shared";
 import type {
   ConsorcioQuote,
   ConsorcioRule,
@@ -45,8 +45,70 @@ export function pendingFlags(table: LiberaCredTable): LiberaCredFlag[] {
   return table.extraction_flags.filter((f) => f.level === "erro" || !ack.has(f.id));
 }
 
+/** Por que o botão Publicar está desligado (vazio = pode publicar). */
+export function publishBlockers(table: LiberaCredTable): string[] {
+  const out: string[] = [];
+  if (table.rows.length === 0) out.push("Adicione ao menos uma linha e salve.");
+  if (!table.vigente_em) out.push("Informe a data de vigência e salve.");
+  const pending = pendingFlags(table).length;
+  if (pending > 0) out.push(`${pending} pendência(s) nas conferências automáticas.`);
+  return out;
+}
+
 export function canPublish(table: LiberaCredTable): boolean {
-  return table.status === "draft" && pendingFlags(table).length === 0;
+  return table.status === "draft" && publishBlockers(table).length === 0;
+}
+
+export const DEFAULT_PROGRAMA = "Libera Cred Yamaha 0 km";
+
+/** Nome sugerido ao criar tabela à mão: o da única vigente, se houver só uma. */
+export function defaultManualPrograma(published: Pick<LiberaCredTable, "programa">[]): string {
+  const nomes = [...new Set(published.map((t) => t.programa))];
+  return nomes.length === 1 ? nomes[0]! : DEFAULT_PROGRAMA;
+}
+
+/** Aviso quando o rascunho vai ficar vigente ao lado de outra tabela (programa diferente de todas as vigentes). */
+export function programaWarning(programa: string, published: Pick<LiberaCredTable, "programa">[]): string | null {
+  const nomes = [...new Set(published.map((t) => t.programa))];
+  if (nomes.length === 0 || nomes.includes(programa.trim())) return null;
+  if (nomes.length === 1) return `Já existe a tabela vigente '${nomes[0]}'. Esta vai ficar vigente junto; arquive a outra se ela foi substituída.`;
+  const lista = nomes.map((n) => `'${n}'`);
+  return `Já existem as tabelas vigentes ${lista.slice(0, -1).join(", ")} e ${lista[lista.length - 1]}. Esta vai ficar vigente junto; arquive a que foi substituída.`;
+}
+
+export function countModelos(rows: Pick<LiberaCredRow, "modelo">[]): number {
+  return new Set(rows.map((r) => r.modelo)).size;
+}
+
+/** Coluna Crédito da prévia: na cota reduzida, o crédito até a contemplação e o cheio rotulado. */
+export function formatCreditoCell(i: { valor_credito: number; credito_cheio?: number }): string {
+  return i.credito_cheio == null ? formatBRL(i.valor_credito) : `${formatBRL(i.valor_credito)} (crédito cheio ${formatBRL(i.credito_cheio)})`;
+}
+
+export interface SettingsForm {
+  prazos: Record<string, string>;
+  maxAgeHours: string;
+  alertPct: string;
+  notice: string;
+}
+
+/** Valida o formulário de configurações (todos os campos editáveis) e monta o corpo do PUT. */
+export function buildSettings(form: SettingsForm): { settings: PriceTableSettings } | { error: string } {
+  const consorcio_prazos: Record<string, number[]> = {};
+  for (const [p, txt] of Object.entries(form.prazos)) {
+    const v = parsePrazos(txt);
+    if (!v) return { error: `Prazos de ${p} inválidos. Use números inteiros separados por espaço.` };
+    consorcio_prazos[p] = v;
+  }
+  const horas = form.maxAgeHours.trim();
+  const maxAge = /^\d+$/.test(horas) ? Number(horas) : NaN;
+  if (!Number.isInteger(maxAge) || maxAge < 1 || maxAge > 168) return { error: "Idade máxima da coleta inválida: use horas inteiras de 1 a 168." };
+  const pct = parseBrNumber(form.alertPct);
+  if (pct == null || pct <= 0) return { error: "Alerta de variação inválido: use um número maior que zero." };
+  const candidate = { consorcio_prazos, consorcio_max_age_hours: maxAge, reduced_quota_notice: form.notice, liberacred_change_alert_pct: pct };
+  const parsed = priceTableSettingsSchema.safeParse(candidate);
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message ?? "Confira as configurações informadas." };
+  return { settings: parsed.data };
 }
 
 export function formatPrazos(p: number[]): string {
@@ -114,6 +176,7 @@ export function importLiberaCredPdf(org: string, file: File): Promise<LiberaCred
 }
 export const createManualDraft = (org: string, programa: string): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/drafts`, json("POST", { programa }));
 export const saveDraft = (org: string, id: string, body: LiberaCredDraftUpdate): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/drafts/${id}`, json("PUT", body));
+export const archiveTable = (org: string, id: string): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/${id}/archive`, { method: "POST" });
 export const publishDraft = (org: string, id: string): Promise<LiberaCredTable> => apiFetch(`${base(org)}/liberacred/drafts/${id}/publish`, { method: "POST" });
 export const getTablePdfUrl = (org: string, id: string): Promise<{ url: string }> => apiFetch(`${base(org)}/liberacred/${id}/pdf`);
 

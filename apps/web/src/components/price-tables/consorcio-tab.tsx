@@ -10,7 +10,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { DEFAULT_REDUCED_QUOTA_NOTICE, formatBRL } from "@aula-agente/shared";
 import {
-  deleteRule, errMsg, formatDateTimeBR, formatPrazos, getConsorcio, parsePrazos, ruleWarning, saveSettings,
+  buildSettings, deleteRule, errMsg, formatDateTimeBR, formatDecimalBR, formatPrazos, getConsorcio, ruleWarning, saveSettings,
   type ConsorcioOverview, type RuleView,
 } from "@/lib/price-tables";
 import { ConsorcioRuleDialog } from "./consorcio-rule-dialog";
@@ -132,18 +132,19 @@ function SettingsCard({ organizationId, settings, onSaved }: { organizationId: s
   const products = Object.keys(settings.consorcio_prazos);
   const [prazos, setPrazos] = useState<Record<string, string>>(() => Object.fromEntries(products.map((p) => [p, formatPrazos(settings.consorcio_prazos[p])])));
   const [notice, setNotice] = useState(settings.reduced_quota_notice);
+  const [maxAgeHours, setMaxAgeHours] = useState(String(settings.consorcio_max_age_hours));
+  const [alertPct, setAlertPct] = useState(formatDecimalBR(settings.liberacred_change_alert_pct));
+  const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   async function save() {
-    const parsed: Record<string, number[]> = {};
-    for (const p of products) {
-      const v = parsePrazos(prazos[p] ?? "");
-      if (!v) { toast.error(`Prazos de ${p} inválidos. Use números inteiros separados por espaço.`); return; }
-      parsed[p] = v;
-    }
+    if (saving) return;
+    const built = buildSettings({ prazos, maxAgeHours, alertPct, notice });
+    if ("error" in built) { setFormError(built.error); toast.error(built.error); return; }
+    setFormError(null);
     setSaving(true);
     try {
-      await saveSettings(organizationId, { ...settings, consorcio_prazos: parsed, reduced_quota_notice: notice });
+      await saveSettings(organizationId, built.settings);
       toast.success("Configurações salvas.");
       onSaved();
     } catch (e) {
@@ -155,7 +156,7 @@ function SettingsCard({ organizationId, settings, onSaved }: { organizationId: s
 
   return (
     <Card>
-      <CardHeader><CardTitle>Prazos e aviso de cota reduzida</CardTitle></CardHeader>
+      <CardHeader><CardTitle>Configurações das tabelas</CardTitle></CardHeader>
       <CardContent className="space-y-3">
         {products.map((p) => (
           <div key={p} className="space-y-1">
@@ -171,6 +172,19 @@ function SettingsCard({ organizationId, settings, onSaved }: { organizationId: s
           </p>
           <Button size="sm" variant="ghost" onClick={() => setNotice(DEFAULT_REDUCED_QUOTA_NOTICE)}>Restaurar texto padrão</Button>
         </div>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <div className="space-y-1">
+            <Label htmlFor="max-age-hours">Idade máxima da coleta (horas)</Label>
+            <Input id="max-age-hours" inputMode="numeric" value={maxAgeHours} onChange={(e) => setMaxAgeHours(e.target.value)} />
+            <p className="text-xs text-muted-foreground">Coleta mais velha que isso: a MarIAna não cota consórcio e oferece o consultor.</p>
+          </div>
+          <div className="space-y-1">
+            <Label htmlFor="alert-pct">Alerta de variação do Libera Cred (%)</Label>
+            <Input id="alert-pct" inputMode="decimal" value={alertPct} onChange={(e) => setAlertPct(e.target.value)} />
+            <p className="text-xs text-muted-foreground">Parcela que muda mais que isso contra a tabela vigente vira alerta na revisão.</p>
+          </div>
+        </div>
+        {formError && <p className="text-sm text-destructive" role="alert">{formError}</p>}
         <Button onClick={save} disabled={saving}>{saving ? "Salvando…" : "Salvar"}</Button>
       </CardContent>
     </Card>

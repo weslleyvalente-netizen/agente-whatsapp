@@ -9,12 +9,12 @@ import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
-  createManualDraft, errMsg, formatDateBR, formatDateTimeBR, importLiberaCredPdf, listLiberaCred, type LiberaCredTable,
+  archiveTable, countModelos, createManualDraft, defaultManualPrograma, errMsg, formatDateBR, formatDateTimeBR, importLiberaCredPdf,
+  listLiberaCred, type LiberaCredTable,
 } from "@/lib/price-tables";
 import { LiberaCredReview } from "./liberacred-review";
 
 const STATUS: Record<LiberaCredTable["status"], string> = { draft: "Rascunho", published: "Vigente", archived: "Arquivada" };
-const DEFAULT_PROGRAMA = "Libera Cred Yamaha 0 km";
 
 export function LiberaCredTab({ organizationId }: { organizationId: string }) {
   const [tables, setTables] = useState<LiberaCredTable[] | null>(null);
@@ -22,7 +22,9 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
   const [reviewId, setReviewId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
-  const [programa, setPrograma] = useState(DEFAULT_PROGRAMA);
+  const [programa, setPrograma] = useState("");
+  const [creating, setCreating] = useState(false);
+  const [archivingId, setArchivingId] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const [tick, setTick] = useState(0);
@@ -60,7 +62,14 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
     }
   }
 
+  function openManual() {
+    setPrograma(defaultManualPrograma(published));
+    setManualOpen(true);
+  }
+
   async function createManual() {
+    if (creating) return;
+    setCreating(true);
     try {
       const t = await createManualDraft(organizationId, programa.trim());
       setManualOpen(false);
@@ -68,6 +77,26 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
       setReviewId(t.id);
     } catch (e) {
       toast.error(errMsg(e));
+    } finally {
+      setCreating(false);
+    }
+  }
+
+  async function archive(t: LiberaCredTable) {
+    if (archivingId) return;
+    const ok = window.confirm(
+      `Arquivar a tabela "${t.programa}" (tabela de ${formatDateBR(t.vigente_em)})?\n\nA MarIAna para de cotar o Libera Cred por esta tabela. Se não houver outra vigente, ela não informa valores do Libera Cred e oferece o consultor.`,
+    );
+    if (!ok) return;
+    setArchivingId(t.id);
+    try {
+      await archiveTable(organizationId, t.id);
+      toast.success("Tabela arquivada.");
+      load();
+    } catch (e) {
+      toast.error(errMsg(e));
+    } finally {
+      setArchivingId(null);
     }
   }
 
@@ -79,15 +108,20 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
           <div className="flex gap-2">
             <input ref={fileRef} type="file" accept="application/pdf" className="hidden" aria-label="Arquivo PDF" onChange={(e) => onFile(e.target.files?.[0])} />
             <Button size="sm" disabled={uploading} onClick={() => fileRef.current?.click()}>{uploading ? "Lendo o PDF…" : "Subir PDF novo"}</Button>
-            <Button size="sm" variant="outline" onClick={() => setManualOpen(true)}>Criar tabela à mão</Button>
+            <Button size="sm" variant="outline" onClick={openManual}>Criar tabela à mão</Button>
           </div>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
           {published.length === 0 && <p className="text-muted-foreground">Nenhuma tabela publicada. A MarIAna não responde valores do Libera Cred até haver uma.</p>}
           {published.map((t) => (
-            <p key={t.id}>
-              <strong>{t.programa}</strong>: tabela de {formatDateBR(t.vigente_em)} · publicada em {formatDateTimeBR(t.published_at)} · {t.rows.length} modelos
-            </p>
+            <div key={t.id} className="flex flex-wrap items-center justify-between gap-2">
+              <p>
+                <strong>{t.programa}</strong>: tabela de {formatDateBR(t.vigente_em)} · publicada em {formatDateTimeBR(t.published_at)} · {countModelos(t.rows)} modelos
+              </p>
+              <Button size="sm" variant="ghost" disabled={archivingId !== null} onClick={() => archive(t)}>
+                {archivingId === t.id ? "Arquivando…" : "Arquivar"}
+              </Button>
+            </div>
           ))}
         </CardContent>
       </Card>
@@ -111,6 +145,7 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
           key={reviewing.id}
           organizationId={organizationId}
           table={reviewing}
+          published={published}
           onChanged={(saved) => setTables((cur) => cur?.map((t) => (t.id === saved.id ? saved : t)) ?? cur)}
           onPublished={() => { setReviewId(null); load(); }}
           onClose={() => setReviewId(null)}
@@ -139,7 +174,7 @@ export function LiberaCredTab({ organizationId }: { organizationId: string }) {
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setManualOpen(false)}>Cancelar</Button>
-            <Button disabled={!programa.trim()} onClick={createManual}>Criar rascunho</Button>
+            <Button disabled={!programa.trim() || creating} onClick={createManual}>{creating ? "Criando…" : "Criar rascunho"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
