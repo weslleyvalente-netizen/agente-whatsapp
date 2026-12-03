@@ -84,6 +84,58 @@ export function matchConsorcioRule(rules: ConsorcioRule[], text: string): Consor
   return best;
 }
 
+export type ConsorcioRuleMatch =
+  | { kind: "unico"; rule: ConsorcioRule }
+  | { kind: "ambiguo"; rules: ConsorcioRule[] }
+  | { kind: "nenhum" };
+
+/**
+ * Casa o modelo falado com as regras ativas e detecta ambiguidade entre modelos ou versões.
+ * - Regras "citadas": algum nome (rótulo ou apelido) tem todas as palavras no texto; vale o nome mais longo
+ *   (empate entre regras diferentes = ambíguo, ex.: "Titan ou Fan").
+ * - Regras "mais específicas que o texto": algum nome contém todas as palavras do texto que existem nas regras
+ *   (ex.: "Factor 150" está dentro de "Factor 150 DX" e de "Factor 150 ED"; "Crosser" dentro de "Crosser S" e "Crosser Z").
+ *   Só vale se o texto tiver ao menos uma palavra conhecida que não seja número.
+ * Mais de uma regra distinta entre as duas listas = ambíguo: a MarIAna confirma com o cliente antes de cotar.
+ */
+export function resolveConsorcioRuleMatch(rules: ConsorcioRule[], text: string): ConsorcioRuleMatch {
+  const words = (s: string) => normalizeModelText(s).split(" ").filter(Boolean);
+  const active = rules.filter((r) => r.ativo);
+  const textWords = new Set(words(text));
+  const vocab = new Set(active.flatMap((r) => [r.label, ...r.aliases].flatMap(words)));
+  const known = [...textWords].filter((w) => vocab.has(w));
+  // Só número ("Bros 160" → "160") não basta para sugerir modelos: precisa de ao menos uma palavra conhecida.
+  const canSuggest = known.some((w) => /[a-z]/.test(w));
+
+  let bestScore = 0;
+  let cited: ConsorcioRule[] = [];
+  const specific: ConsorcioRule[] = [];
+  for (const rule of active) {
+    let score = 0;
+    let isSpecific = false;
+    for (const candidate of [rule.label, ...rule.aliases]) {
+      const cw = words(candidate);
+      if (cw.length === 0) continue;
+      if (cw.every((w) => textWords.has(w))) score = Math.max(score, cw.length);
+      if (canSuggest && known.every((w) => cw.includes(w))) isSpecific = true;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      cited = [rule];
+    } else if (score > 0 && score === bestScore) {
+      cited.push(rule);
+    }
+    if (isSpecific) specific.push(rule);
+  }
+
+  const byId = new Map<string, ConsorcioRule>();
+  for (const r of [...cited, ...specific]) byId.set(r.id, r);
+  const found = [...byId.values()];
+  if (found.length === 0) return { kind: "nenhum" };
+  if (found.length === 1) return { kind: "unico", rule: found[0]! };
+  return { kind: "ambiguo", rules: found.sort((a, b) => a.label.localeCompare(b.label, "pt-BR")) };
+}
+
 export function formatBRL(n: number): string {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" })
     .format(n)

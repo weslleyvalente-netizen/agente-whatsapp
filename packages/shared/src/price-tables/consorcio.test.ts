@@ -9,6 +9,7 @@ import {
   formatColetaLabel,
   isColetaStale,
   matchConsorcioRule,
+  resolveConsorcioRuleMatch,
   normalizeModelText,
   renderReducedNotice,
   selectBensByCredit,
@@ -120,6 +121,52 @@ describe("matchConsorcioRule / normalizeModelText", () => {
     expect(matchConsorcioRule(rules, "quero a TITAN 160 2025 vermelha")!.id).toBe("2");
     expect(matchConsorcioRule(rules, "Fazer 150 ABS")!.id).toBe("1");
     expect(matchConsorcioRule(rules, "ÁEROX")).toBeNull();
+  });
+
+  it("resolveConsorcioRuleMatch: confirma antes de cotar quando há mais de um modelo ou versão possível", () => {
+    const r = (id: string, label: string, aliases: string[], ativo = true) =>
+      ({ id, label, aliases, site_bem: label.toUpperCase(), produto: "Motocicletas", observacao: null, ativo });
+    const rules = [
+      r("ed", "Factor 150 ED", ["factor 150", "factor ed", "factor"]),
+      r("dx", "Factor 150 DX", ["factor dx", "factor 150 dx"]),
+      r("cs", "Crosser S", ["crosser s", "crosser 150 s"]),
+      r("cz", "Crosser Z", ["crosser z", "crosser 150 z"]),
+      r("fz15", "FZ15 Fazer", ["fz15", "fazer 150"]),
+      r("fz25", "FZ25 Fazer", ["fz25", "fazer 250"]),
+      r("mt03", "MT-03", ["mt 03", "mt03"]),
+      r("mt07", "MT-07", ["mt 07", "mt07"]),
+      r("titan", "CG 160 Titan (Honda)", ["cg 160 titan", "titan 160", "cg titan", "titan"]),
+      r("fan", "CG 160 Fan (Honda)", ["cg 160 fan", "fan 160", "cg fan", "fan"]),
+      r("nmax", "NMAX", ["nmax", "n max"]),
+      r("off", "Aerox", ["aerox"], false),
+    ];
+    const ids = (t: string) => {
+      const m = resolveConsorcioRuleMatch(rules, t);
+      return m.kind === "unico" ? m.rule.id : m.kind === "ambiguo" ? m.rules.map((x) => x.id).sort() : null;
+    };
+    // ambíguos: pergunta ao cliente
+    expect(ids("Factor")).toEqual(["dx", "ed"]);
+    expect(ids("Factor 150")).toEqual(["dx", "ed"]);
+    expect(ids("crosser")).toEqual(["cs", "cz"]);
+    expect(ids("crosser 150")).toEqual(["cs", "cz"]);
+    expect(ids("Fazer")).toEqual(["fz15", "fz25"]);
+    expect(ids("MT")).toEqual(["mt03", "mt07"]);
+    expect(ids("CG 160")).toEqual(["fan", "titan"]);
+    expect(ids("titan ou fan")).toEqual(["fan", "titan"]);
+    // únicos: cota direto
+    expect(ids("Factor 150 DX")).toBe("dx");
+    expect(ids("factor ed")).toBe("ed");
+    expect(ids("Yamaha Factor 150 ED 2026")).toBe("ed");
+    expect(ids("fazer 250")).toBe("fz25");
+    expect(ids("MT-03")).toBe("mt03");
+    expect(ids("quero a TITAN 160 2025 vermelha")).toBe("titan");
+    expect(ids("cg 160 fan")).toBe("fan");
+    expect(ids("nmax 160")).toBe("nmax");
+    // nenhum: regra inativa ou modelo desconhecido
+    expect(ids("Aerox")).toBeNull();
+    expect(ids("Bros 160")).toBeNull();
+    expect(ids("160")).toBeNull();
+    expect(ids("Bros")).toBeNull();
   });
 
   it("normaliza travessão e acento", () => {

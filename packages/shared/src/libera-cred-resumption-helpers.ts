@@ -20,6 +20,24 @@ export function isLiberaCredTableOutdated(
   return ageDays > maxAgeDays;
 }
 
+/**
+ * Validade de uma tabela Libera Cred publicada no CRM. Conta SÓ a partir da data de vigência do documento
+ * (`vigente_em`, a data impressa no PDF e confirmada pelo dono): publicar ou republicar no CRM nunca renova a
+ * validade de uma tabela antiga. Sem vigência = vencida. `maxAgeDays` é o limite configurado
+ * (organizations.settings.libera_cred_table_max_age_days, padrão 30).
+ */
+export function isLiberaCredTableExpired(vigenteEmISO: string | null, todayISODate: string, maxAgeDays: number): boolean {
+  if (!vigenteEmISO || !/^\d{4}-\d{2}-\d{2}$/.test(vigenteEmISO)) return true;
+  return isLiberaCredTableOutdated(vigenteEmISO, null, todayISODate, maxAgeDays);
+}
+
+/** Data a partir da qual a tabela deixa de valer para a MarIAna (vigente_em + maxAgeDays), em AAAA-MM-DD. */
+export function liberaCredTableValidUntil(vigenteEmISO: string, maxAgeDays: number): string {
+  const d = new Date(`${vigenteEmISO}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + maxAgeDays);
+  return d.toISOString().slice(0, 10);
+}
+
 export type LiberaCredCadenceAction = "none" | "create" | "escalate" | "suggest_lost";
 
 export interface LiberaCredCadenceParams {

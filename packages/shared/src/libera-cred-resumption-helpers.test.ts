@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   isLiberaCredTableOutdated,
+  isLiberaCredTableExpired,
+  liberaCredTableValidUntil,
   resolveLiberaCredCadenceStage,
 } from "./libera-cred-resumption-helpers.js";
 
@@ -112,5 +114,23 @@ describe("resolveLiberaCredCadenceStage", () => {
         suggestLostAlreadyLogged: true,
       })
     ).toBe("none");
+  });
+});
+
+describe("isLiberaCredTableExpired (validade só pela vigência do documento)", () => {
+  it("conta a partir de vigente_em: no limite vale, um dia depois vence", () => {
+    expect(isLiberaCredTableExpired("2026-11-03", "2026-12-03", 30)).toBe(false);
+    expect(isLiberaCredTableExpired("2026-11-02", "2026-12-03", 30)).toBe(true);
+  });
+  it("tabela de 23/09 com limite de 30 dias está vencida em 03/12, mesmo que publicada hoje", () => {
+    expect(isLiberaCredTableExpired("2026-09-23", "2026-12-03", 30)).toBe(true);
+  });
+  it("sem vigência ou data inválida: vencida", () => {
+    expect(isLiberaCredTableExpired(null, "2026-12-03", 30)).toBe(true);
+    expect(isLiberaCredTableExpired("23/09/2026", "2026-12-03", 30)).toBe(true);
+  });
+  it("liberaCredTableValidUntil soma o limite à vigência", () => {
+    expect(liberaCredTableValidUntil("2026-09-23", 30)).toBe("2026-10-23");
+    expect(liberaCredTableValidUntil("2026-12-20", 30)).toBe("2027-01-19");
   });
 });
