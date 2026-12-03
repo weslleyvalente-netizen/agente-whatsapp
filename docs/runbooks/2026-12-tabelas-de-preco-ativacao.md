@@ -4,6 +4,8 @@ Contexto: o consórcio passa a vir da coleta diária do site de grupos (ferramen
 
 Regra geral: todo passo que toca a produção (migração, deploy, troca de prompt, mudança de chave) é feito **só depois de autorização do dono**. Nunca usar `supabase db push`.
 
+**Atualização de 03/12/2026 (decisões do dono):** a ordem de implantação, os scripts SQL definitivos (pré-verificação, aplicação, validação e reversão da migração) e a etapa A como troca atômica (`A0`/`A1`/`A2`) estão em `docs/implantacao/pr146/ROTEIRO-implantacao-pr146.md`, que prevalece sobre as seções 1, 2 e "Etapa A" abaixo. O merge na `main` reimplanta os 3 serviços sozinho: a migração vem antes do merge. Decidido: FZ25 no plano 110% TOP; validade do Libera Cred contada do envio da tabela ao CRM (30 dias); cota com sinal de parcela reduzida sem o crédito até a contemplação confirmado → `requer_consultor` (sem valores, vai ao consultor).
+
 ## 0. Conferências antes da migração (somente leitura)
 
 A migração troca a constraint `ai_usage_events_source_check`. Se já existir no banco algum `source` fora da lista nova, o `ADD CONSTRAINT` falha. Antes de aplicar, rodar no SQL Editor:
@@ -80,22 +82,12 @@ Se a contagem de regras vier 0, a organização não existia no banco onde a mig
 Na tela Tabelas de preço:
 1. Consórcio: revisar as regras de modelo (a semente é um ponto de partida, o dono confere cada uma), os prazos aceitos e o texto do aviso da cota com parcela reduzida.
    - Conferido em 03/12/2026 contra a coleta do dia: os 23 bens da semente existem no site com esses nomes exatos, todos com vagas e nenhum com parcela reduzida; até 250cc Yamaha usa "110% TOP" (a Neos aparece no site como "NEOS CONNECTED - 110%", sem a palavra TOP), acima de 250cc usa o plano sem TOP, CG 160 Fan → "FACTOR 150 ED" e CG 160 Titan → "FZ15 FAZER ABS", sem TOP.
-   - **Decisão do dono: FZ25.** A semente segue a regra "até 250cc = TOP" e manda a FZ25 para "FZ25 FAZER ABS - 110% TOP" (crédito R$ 31.294, 36x R$ 1.020,93 em 03/12). Já a FAQ ativa "Quais são os valores do consórcio da FZ25 / Fazer 250?" (id `1d2f760f-5de8-43e2-bcb6-56e366317a95`, de 30/09) usa o plano **sem** TOP (crédito R$ 28.502, 36x R$ 929,83 / 60x R$ 586,32 / 72x R$ 501,73, que batem com o site hoje). Antes da etapa A, o dono escolhe qual vale e, se for o sem TOP, troca o bem da regra "FZ25 Fazer" na tela.
+   - **FZ25 (decidido em 03/12): plano 110% TOP**, como as demais Yamaha até 250cc ("FZ25 FAZER ABS - 110% TOP"). A FAQ antiga da FZ25 (id `1d2f760f-5de8-43e2-bcb6-56e366317a95`, de 30/09, plano sem TOP) é desativada na mesma transação que liga a ferramenta (A1); valores sempre da fonte, nunca fixos no prompt.
+   - **Cota reduzida sem crédito confirmado (decidido em 03/12):** se o plano tem sinal de parcela reduzida (tipo de venda "PARCELA REDUZIDA" ou terminado em " PR", "reduzida/redutor/redução" no texto, ou bem no formato "(70% = R$ …)") e o site não traz o crédito até a contemplação (ou traz um valor que não é menor que o cheio), a ferramenta devolve `requer_consultor` sem nenhum valor e a MarIAna encaminha ao consultor. Uma opção nessa situação bloqueia a cotação inteira. Percentual solto no nome ("110% TOP", "FLUO - 70%", "50% - ARGO") não é sinal: é crédito parcial ou majorado. Na coleta de 03/12, os 198 planos com sinal tinham o crédito confirmado e nenhum bem ficou bloqueado.
    - Modelo ambíguo: quando a fala do cliente serve para mais de uma regra ("Factor", "Factor 150", "Crosser", "Fazer", "MT", "CG 160"), a ferramenta devolve `ambiguo` com `modelos_possiveis`, sem valores, e a MarIAna pergunta qual antes de cotar. Use o "Testar" para conferir. Número de modelo dito pelo cliente que a regra não tem ("Tracer 9", "XMAX 250", "Lander 300", "Fan 125") não casa: vira sem regra. Ano ("2025") não conta. A Factor 150 ED não tem mais os apelidos `factor` e `factor 150`, porque "Factor" sozinho serve para ED e DX e agora vira pergunta.
 2. Libera Cred: enviar o PDF do banco, conferir a grade, confirmar cada alerta da conferência (corrigido ou "está certo assim") e publicar. Uma tabela também pode ser digitada sem PDF.
    - Antes da primeira leitura de PDF: a leitura pela IA pode levar até ~120 s. Conferir que o proxy na frente da API (EasyPanel) aceita requisições desse tamanho de espera; com um limite menor, a tela mostra erro mesmo com a leitura dando certo.
-   - **Validade conta só pela data de vigência do documento** ("Vigente em"), nunca pela publicação: publicar ou republicar no CRM não renova uma tabela antiga. O limite é `organizations.settings.libera_cred_table_max_age_days` (30 dias em 03/12/2026). Passado o limite, a MarIAna responde `indisponivel` (não cota, oferece o consultor) e a retomada só traz o aviso. Vigência no futuro também não vale até a data chegar (a revisão mostra um alerta para conferir a data); data impossível é erro. A tela mostra em cada tabela "Vale para a MarIAna até dd/mm/aaaa" ou "Vencida para a MarIAna desde dd/mm/aaaa", também na revisão antes de publicar.
-   - **Decisão do dono: limite de validade.** A tabela usada hoje no prompt é de 23/09/2026; com 30 dias, ela já está vencida desde 23/10/2026. Para a etapa B funcionar, ou o banco manda uma tabela com vigência recente, ou o dono aumenta o limite (mudança de configuração, só com autorização):
-     ```sql
-     -- leitura
-     SELECT settings->'libera_cred_table_max_age_days' FROM public.organizations WHERE id = 'cf01d00d-77f9-42bf-afd7-f22819f201c8';
-     -- só com autorização; trocar 90 pelo número de dias decidido
-     UPDATE public.organizations
-     SET settings = settings || '{"libera_cred_table_max_age_days": 90}'::jsonb
-     WHERE id = 'cf01d00d-77f9-42bf-afd7-f22819f201c8'
-     RETURNING settings->'libera_cred_table_max_age_days';
-     ```
-     O mesmo limite vale para a MarIAna, para a retomada do Libera Cred e para o aviso da tela.
+   - **Validade conta do envio da tabela ao CRM** (decisão do dono em 03/12/2026, porque o Libera Cred muda pouco): do dia do upload do PDF (ou da criação manual), no horário de Brasília, até `organizations.settings.libera_cred_table_max_age_days` dias depois (30). Publicar ou republicar não renova; só um envio novo começa outra contagem. A vigência do documento continua obrigatória: sem vigência ou com data impossível a tabela não vale, e vigência no futuro só vale quando a data chegar. Passado o limite, a MarIAna responde `indisponivel` (não cota, oferece o consultor) e a retomada só traz o aviso. A tela mostra em cada tabela "Vale para a MarIAna até dd/mm/aaaa (30 dias contados do envio da tabela)" ou "Vencida para a MarIAna desde dd/mm/aaaa", também na revisão antes de publicar. Ex.: a tabela de vigência 23/09/2026 enviada em 03/12/2026 vale até 02/01/2027. O mesmo limite vale para a MarIAna, para a retomada do Libera Cred e para o aviso da tela.
    - Para tirar uma tabela do ar sem pôr outra no lugar, usar "Arquivar" em Tabelas vigentes: a MarIAna para de cotar por ela.
 
 ## 4. Teste no Playground (antes de cada etapa)
@@ -215,11 +207,12 @@ Texto A (etapa A, no lugar do bloco do consórcio):
 
 ```text
 CONSÓRCIO — USO DA FERRAMENTA
-Consórcio: sempre use a ferramenta consultarConsorcio; nunca cote de memória, de tabela antiga ou do histórico da conversa.
+Consórcio: sempre use a ferramenta consultarConsorcio; nunca cote de memória, de tabela antiga, de FAQ antiga ou do histórico da conversa.
 Nunca informe um valor que a ferramenta não devolveu e nunca calcule parcela por conta própria.
 Cite sempre a coleta devolvida pela ferramenta.
 Se o status for ambiguo, não cote: pergunte ao cliente qual dos modelos_possiveis ele quer e consulte de novo com o escolhido.
 Se o status for sem_regra, bem_sem_vagas ou indisponivel, não cote: diga que vai confirmar e ofereça o consultor.
+Se o status for requer_consultor, não informe nenhum valor (nem parcela nem crédito): diga que esse plano precisa ser confirmado por um consultor e encaminhe com requestHuman.
 Cota com parcela reduzida (parcela_reduzida_ate_contemplacao): repasse o aviso exatamente como veio e diga sempre, juntos, o crédito até a contemplação (credito_ate_contemplacao_fmt) e que o crédito cheio (credito_cheio_fmt) só vale depois de contemplado; nunca apresente o crédito cheio como disponível antes da contemplação.
 Se prazo_solicitado_disponivel vier false, diga que o prazo pedido não está disponível e mostre o mais próximo.
 Não cite grupo nem vagas, a menos que o cliente pergunte.
@@ -240,7 +233,7 @@ Se o status for indisponivel (sem tabela publicada ou tabela vencida), não cote
 Use os campos terminados em _fmt para falar valores.
 ```
 
-Status conferidos no código: o consórcio devolve `ok`, `ok_multi`, `ambiguo` (com `modelos_possiveis`), `sem_regra`, `bem_sem_vagas` e `indisponivel` (com prazo pedido, o `ok` traz `prazo_solicitado_disponivel`). O Libera Cred devolve `ok`, `ambiguo` (com `modelos_possiveis`), `modelo_nao_encontrado` (com `modelos_disponiveis`, só de tabelas dentro da validade) e `indisponivel` (com `motivo: "tabela_vencida"` quando há tabela mas nenhuma vale). O `reajuste` vale `"IPCA"` ou nulo. Na cota reduzida, os itens trazem só `credito_ate_contemplacao(_fmt)` e `credito_cheio(_fmt)` (não há campo genérico `valor_credito`), e o aviso fica em `parcela_reduzida_ate_contemplacao.aviso`.
+Status conferidos no código: o consórcio devolve `ok`, `ok_multi`, `ambiguo` (com `modelos_possiveis`), `sem_regra`, `bem_sem_vagas`, `requer_consultor` (com `motivo: "cota_reduzida_sem_credito_confirmado"`, sem valores) e `indisponivel` (com prazo pedido, o `ok` traz `prazo_solicitado_disponivel`). O Libera Cred devolve `ok`, `ambiguo` (com `modelos_possiveis`), `modelo_nao_encontrado` (com `modelos_disponiveis`, só de tabelas dentro da validade) e `indisponivel` (com `motivo: "tabela_vencida"` quando há tabela mas nenhuma vale). O `reajuste` vale `"IPCA"` ou nulo. Na cota reduzida, os itens trazem só `credito_ate_contemplacao(_fmt)` e `credito_cheio(_fmt)` (não há campo genérico `valor_credito`), e o aviso fica em `parcela_reduzida_ate_contemplacao.aviso`.
 
 ## Rollback total
 Fazer o Rollback B e depois o Rollback A (ou só um deles). A migração fica no banco: as tabelas novas não afetam o resto e não há nada a desfazer nela. Conversas em andamento não quebram, porque o histórico enviado à IA tem só o texto das mensagens, sem as chamadas de ferramenta.

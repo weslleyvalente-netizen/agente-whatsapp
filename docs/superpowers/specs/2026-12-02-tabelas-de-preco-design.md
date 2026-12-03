@@ -252,3 +252,10 @@ Em 03/12/2026 o dono pediu para seguir ("vamos fazer os 2"). As duas perguntas c
 
 1. **Cota de parcela reduzida, depois da contemplação.** O aviso é editável (`reduced_quota_notice`). O texto padrão não promete nada sobre o que acontece depois da contemplação.
 2. **Qual tabela de Libera Cred vale hoje** (PDF de 08/01/2026 com 12x/18x, ou a de 23/09/2026 com 6x/8x). O formato genérico e o campo `programa` aceitam os dois, inclusive vigentes ao mesmo tempo. A primeira tabela é a que o dono subir e publicar.
+
+## 13. Decisões do dono em 03/12/2026 (prevalecem sobre o texto acima)
+
+- **FZ25:** plano 110% TOP, como as demais Yamaha até 250cc. Valores sempre da fonte (coleta do site), nunca fixos no prompt.
+- **Validade do Libera Cred:** conta do dia em que a tabela foi enviada ao CRM (`liberacred_tables.created_at`, horário de Brasília), por `libera_cred_table_max_age_days` dias (30). Publicar não renova; a vigência do documento continua obrigatória e, no futuro, ainda não vale. Substitui a regra "conta da vigência".
+- **Cota reduzida sem crédito confirmado:** plano com sinal de parcela reduzida (tipo de venda "PARCELA REDUZIDA" ou terminado em " PR", "reduzida/redutor/redução", bem "(NN% = R$ …)") sem `valor_credito_efetivo` positivo e menor que o crédito cheio → `requer_consultor` (`motivo: "cota_reduzida_sem_credito_confirmado"`), sem valores; numa busca por crédito, uma opção assim bloqueia a cotação inteira. Nunca vira cota normal.
+- **Fontes antigas de preço:** saem na mesma transação que liga a ferramenta (`docs/implantacao/pr146/A1-ativar-consorcio.sql`), sem período com duas fontes nem sem fonte.
