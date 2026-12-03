@@ -105,11 +105,13 @@ Este desenho é a primeira parte de um projeto maior. A segunda parte, a aba "C�
     - Yamaha até 250cc → variante TOP: Factor 150 ED, Factor 150 DX, Aerox, Neos (variante "- 110%"), TTR 230, FZ15, Crosser S, Crosser Z, NMAX, R15, FZ25, Lander 250, Fluo, ZR.
     - Yamaha acima de 250cc → sem TOP: MT-03, R3, XMAX 300, MT-07, Tracer 7, R7, Ténéré 700 (se existir no site).
     - Honda: CG 160 Fan → FACTOR 150 ED; CG 160 Titan → FZ15 FAZER ABS.
-- `consorcio_settings` (ou chave em `organization_settings`, a critério do construtor):
-  - prazos exibidos por produto. Semente: motos 36, 48, 60, 72, 80; carros e imóveis 60, 80, 100;
-  - limite de idade da coleta. Semente: 36 h.
+- `price_table_settings` (uma linha por organização; sem linha, valem os padrões):
+  - `consorcio_prazos jsonb`: prazos-alvo por produto. Semente `{"Motocicletas":[36,48,60,72,80]}`. Produto sem lista mostra só a menor parcela e o menor prazo disponíveis;
+  - `consorcio_max_age_hours`: limite de idade da coleta, 36;
+  - `reduced_quota_notice`: texto do aviso da cota reduzida, com os marcadores `{credito_ate_contemplacao}` e `{credito_cheio}`, editável pelo dono;
+  - `liberacred_change_alert_pct`: 15.
 - `consorcio_unmatched_queries`: `organization_id`, texto normalizado do modelo pedido, contador, primeira e última vez. Só o texto, nada de cliente ou conversa.
-- `liberacred_tables`: `id`, `organization_id`, `status` (`draft` | `published` | `archived`), `vigente_em date` (do PDF, confirmado pelo dono), `source_pdf_path` (Storage, bucket privado), `conditions_text` (regras do rodapé, revisadas), `extraction_flags jsonb`, `created_by`, `published_by`, `published_at`. Só uma `published` por organização. Publicar arquiva a anterior.
+- `liberacred_tables`: `id`, `organization_id`, `programa text` (nome do plano, ex.: "Libera Cred 12x/18x"; permite mais de um plano vigente ao mesmo tempo se o banco tiver mais de um folder), `status` (`draft` | `published` | `archived`), `vigente_em date` (do PDF, confirmado pelo dono), `source_pdf_path` (Storage, bucket privado), `conditions_text` (regras do rodapé, revisadas), `extraction_flags jsonb`, `created_by`, `published_by`, `published_at`. Só uma `published` por organização **e programa**. Publicar arquiva a anterior do mesmo programa.
 - `liberacred_rows`: `table_id`, `modelo`, `valor_base numeric null`, `entrada_pct numeric null`, `valor_entrada numeric null` (o "valor acumulado"), `parcelas jsonb` (`{"12": 946.64, "18": 637.23}` ou `{"6": …, "8": …}`), `ordem`. O formato genérico de prazo → valor existe porque os folders mudam de formato.
 
 ### 8.2 Ferramenta `consultarConsorcio` (agent-runtime)
@@ -125,11 +127,11 @@ Comportamento:
    - Para moto: casa `modelo` com `label` e `aliases` das regras ativas, sem acento e sem diferença de maiúsculas.
    - Sem regra: registra em `consorcio_unmatched_queries` e devolve `{status: "sem_regra"}`. A MarIAna diz que vai confirmar com o consultor e não cota.
    - Para carro e imóvel sem modelo: escolhe os bens do produto com `valor_credito` mais próximo de `credito_desejado`, até 3 opções.
-2. **Monta a cotação** a partir das linhas do `site_bem`. Para cada prazo da lista configurada que existir, pega a **menor parcela** daquele prazo. Inclui sempre também a menor parcela disponível de todas. Para cada item devolve: prazo, parcela, `valor_credito`, `taxa_adm_pct`, `tipo_venda`, grupo e vagas.
+2. **Monta a cotação** a partir das linhas do `site_bem`. Os prazos configurados são **alvos**: para cada alvo usa o prazo disponível mais próximo (até 3 meses de distância; empate fica com o menor), sem repetir prazo, e nele pega a **menor parcela**. Exemplo da coleta de 02/12: alvos 36/48/60/72/80 na Factor 150 ED TOP dão 35x R$ 823,60, 48x R$ 620,03, 60x R$ 511,28, 75x R$ 427,92 e 80x R$ 403,43. Inclui sempre também a menor parcela disponível de todas. Para cada item devolve: prazo, parcela, `valor_credito`, `taxa_adm_pct`, `tipo_venda`, grupo e vagas.
 3. **Cota reduzida**: linhas com `valor_credito_efetivo` não nulo:
    - nunca se misturam com as normais;
    - vêm num bloco separado `parcela_reduzida_ate_contemplacao` com `credito_cheio`, `credito_ate_contemplacao` (o efetivo) e a parcela;
-   - trazem um texto fixo, que o modelo deve repassar, gerado pelo código e não pelo modelo: "Parcela reduzida até a contemplação: até ser contemplado, o crédito considerado é R$ X (70% de R$ Y)…" (texto final na pergunta 1 da seção 11).
+   - trazem o texto de `reduced_quota_notice` já preenchido pelo código, não pelo modelo, para a MarIAna repassar. Texto padrão até o dono ajustar: "Atenção: esta é uma cota com parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao} (o crédito cheio do plano é {credito_cheio}). As condições depois da contemplação o consultor explica em detalhe."
 4. **Validade**:
    - Se `/status.last_success_at` for mais antigo que o limite (36 h) ou o site não responder, devolve `{status: "indisponivel"}` e a MarIAna não informa valores.
    - Sempre devolve `coletado_em`, formatado "coleta de dd/mm às hh:mm", para ela citar.
@@ -141,7 +143,7 @@ Comportamento:
 Entrada: `modelo?`.
 
 Comportamento:
-- Lê a tabela `published`. Devolve as linhas do modelo (ou todas, se não vier modelo), `conditions_text` e "tabela de dd/mm".
+- Lê as tabelas `published`, uma por programa. Para cada programa devolve as linhas do modelo (ou todas, se não vier modelo), `conditions_text` e "tabela de dd/mm".
 - Modelo fora da tabela: `{status: "modelo_fora_do_programa"}`.
 - Sem tabela publicada: `{status: "indisponivel"}`.
 
@@ -240,7 +242,9 @@ Libera Cred
 - **Detalhes que a MarIAna só diz se o cliente perguntar**: número do grupo e vagas. A ferramenta devolve os dois.
 - **Valores iniciais**: limite de idade da coleta de 36 h; prazos exibidos de motos 36, 48, 60, 72, 80; alerta de variação acima de 15%. Todos editáveis na tela.
 
-## 12. Perguntas em aberto (do dono)
+## 12. Perguntas do dono que não travam a construção
 
-1. **Cota de parcela reduzida, depois da contemplação.** O que acontece quando o cliente é contemplado: o crédito volta para 100% e a parcela sobe (para quanto, e como explicar)? Ou ele fica com 70% do crédito? Isso define o texto fixo que a MarIAna repassa. Resposta: _pendente_.
-2. **Qual tabela de Libera Cred vale hoje.** O PDF enviado diz "vigentes em 08/01/2026" e traz 30/40/50% em 12x/18x. A tabela no prompt é de 23/09/2026 e tem 6x e 8x. A de 23/09 ainda vale? Os planos 6x/8x ainda existem? Isso define a primeira tabela a publicar e o texto das condições. Resposta: _pendente_.
+Em 03/12/2026 o dono pediu para seguir ("vamos fazer os 2"). As duas perguntas continuam abertas, mas viram conteúdo que ele mesmo edita na tela antes de ligar:
+
+1. **Cota de parcela reduzida, depois da contemplação.** O aviso é editável (`reduced_quota_notice`). O texto padrão não promete nada sobre o que acontece depois da contemplação.
+2. **Qual tabela de Libera Cred vale hoje** (PDF de 08/01/2026 com 12x/18x, ou a de 23/09/2026 com 6x/8x). O formato genérico e o campo `programa` aceitam os dois, inclusive vigentes ao mesmo tempo. A primeira tabela é a que o dono subir e publicar.
