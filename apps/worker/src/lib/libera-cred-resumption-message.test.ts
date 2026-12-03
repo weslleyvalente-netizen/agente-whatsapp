@@ -13,7 +13,11 @@ vi.mock("@aula-agente/database", () => ({
   getPublishedLiberaCredTables,
 }));
 
-import { buildOutdatedWarning, generateLiberaCredResumptionSuggestion } from "./libera-cred-resumption-message.js";
+import {
+  buildLiberaCredSuggestionSystemPrompt,
+  buildOutdatedWarning,
+  generateLiberaCredResumptionSuggestion,
+} from "./libera-cred-resumption-message.js";
 
 const baseParams = {
   organizationId: "org-1",
@@ -86,13 +90,53 @@ describe("generateLiberaCredResumptionSuggestion", () => {
     expect(result.description).toContain("Oi! Posso retomar sua proposta?");
   });
 
-  it("is outdated when vigente_em is older than the age cap", async () => {
-    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-09-01" })]);
+  it("is outdated when both vigente_em and published_at are older than the age cap", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-09-01", published_at: "2026-09-02T10:00:00Z" })]);
 
     const result = await generateLiberaCredResumptionSuggestion(baseParams);
 
     expect(result).toEqual({ description: buildOutdatedWarning(), outdated: true });
     expect(generateObject).not.toHaveBeenCalled();
+  });
+
+  it("publishing renews freshness: vigente_em 2026-01-08 published 2026-12-01 is fresh on 2026-12-03 (max 30)", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-01-08", published_at: "2026-12-01T13:00:00Z" })]);
+    createModel.mockReturnValue("mock-model");
+    generateObject.mockResolvedValue(okObject);
+
+    const result = await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 });
+
+    expect(result.outdated).toBe(false);
+    expect(generateObject).toHaveBeenCalledTimes(1);
+    expect(result.description.endsWith(" (tabela vigente em 08/01/2026)")).toBe(true);
+  });
+
+  it("published_at counts by its Brasília date (02:00Z on 2026-11-04 is 2026-11-03 in BRT)", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-01-08", published_at: "2026-11-04T02:00:00Z" })]);
+    createModel.mockReturnValue("mock-model");
+    generateObject.mockResolvedValue(okObject);
+    // 2026-11-03 → 2026-12-03 = 30 dias: ainda vale; 2026-12-04 = 31 dias: desatualizada.
+    expect((await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 })).outdated).toBe(false);
+    expect((await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30, todayISODate: "2026-12-04" })).outdated).toBe(true);
+  });
+
+  it("both old (vigente_em 2026-01-08, published 2026-10-01): outdated on 2026-12-03 with max 30", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-01-08", published_at: "2026-10-01T13:00:00Z" })]);
+
+    const result = await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 });
+
+    expect(result).toEqual({ description: buildOutdatedWarning(), outdated: true });
+    expect(generateObject).not.toHaveBeenCalled();
+  });
+
+  it("warning reads naturally and the system prompt has no stale instructions", () => {
+    expect(buildOutdatedWarning()).toBe(
+      "⚠️ Não há tabela do Libera Cred publicada no CRM, ou ela está desatualizada — confirme os valores manualmente antes de enviar qualquer proposta ao cliente."
+    );
+    const sys = buildLiberaCredSuggestionSystemPrompt();
+    expect(sys).not.toContain("trechos");
+    expect(sys).not.toContain("table_date_found_in_text");
+    expect(sys).toContain("tabela");
   });
 
   it("is outdated when the published table has no vigente_em", async () => {
@@ -107,7 +151,7 @@ describe("generateLiberaCredResumptionSuggestion", () => {
   it("is outdated when any one of several tables is outdated; includes all when all fresh", async () => {
     getPublishedLiberaCredTables.mockResolvedValue([
       table(),
-      table({ id: "t-2", programa: "auto", vigente_em: "2026-01-01" }),
+      table({ id: "t-2", programa: "auto", vigente_em: "2026-01-01", published_at: "2026-01-02T10:00:00Z" }),
     ]);
     expect((await generateLiberaCredResumptionSuggestion(baseParams)).outdated).toBe(true);
 

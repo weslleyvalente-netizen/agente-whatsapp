@@ -11,9 +11,7 @@ export function buildLiberaCredSuggestionSystemPrompt(): string {
     "e natural, em português, para a ATENDENTE enviar manualmente — você não está enviando " +
     "nada ao cliente agora, só sugerindo o texto. Use APENAS valores, taxas e prazos que " +
     "aparecem literalmente na tabela fornecida — nunca calcule, estime ou " +
-    "invente um número que não esteja escrito. Se o texto mencionar uma data de vigência da " +
-    "tabela, extraia essa data em table_date_found_in_text no formato YYYY-MM-DD; se não " +
-    "houver data explícita, deixe null. Se os trechos fornecidos não tiverem informação " +
+    "invente um número que não esteja escrito. Se a tabela fornecida não tiver informação " +
     "suficiente sobre planos/valores do LiberaCred, responda com message=null e " +
     "table_found=false — nunca invente um plano genérico."
   );
@@ -23,16 +21,35 @@ export function buildLiberaCredSuggestionSystemPrompt(): string {
 // message whenever the table can't be confirmed fresh (item 5a).
 export function buildOutdatedWarning(): string {
   return (
-    "⚠️ Tabela de planos LiberaCred não encontrada ou desatualizada publicada no CRM " +
+    "⚠️ Não há tabela do Libera Cred publicada no CRM, ou ela está desatualizada " +
     "— confirme os valores manualmente antes de enviar qualquer proposta ao cliente."
   );
 }
 
 const suggestionSchema = z.object({
   message: z.string().nullable(),
-  table_date_found_in_text: z.string().nullable(),
   table_found: z.boolean(),
 });
+
+/** Data (AAAA-MM-DD) de um instante no horário de Brasília. */
+function dateInBRT(iso: string | null): string | null {
+  if (!iso) return null;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return null;
+  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+}
+
+/**
+ * Validade de uma tabela publicada: conta a partir da data MAIS RECENTE entre vigente_em e a data
+ * (em Brasília) de published_at — publicar é o gestor atestando que a tabela vale hoje. Sem vigente_em,
+ * é desatualizada.
+ */
+function isPublishedTableOutdated(t: LiberaCredTable, todayISODate: string, maxAgeDays: number): boolean {
+  if (!t.vigente_em) return true;
+  const published = dateInBRT(t.published_at);
+  const reference = published && published > t.vigente_em ? published : t.vigente_em;
+  return isLiberaCredTableOutdated(reference, null, todayISODate, maxAgeDays);
+}
 
 export interface GenerateLiberaCredResumptionSuggestionParams {
   organizationId: string;
@@ -76,7 +93,8 @@ function buildTablesPrompt(tables: LiberaCredTable[]): string {
 // Builds the task description for a LiberaCred resumption suggestion — either
 // a ready-to-copy message grounded in the tables the manager published in the
 // CRM (never estimated), or a warning that no fresh table is available. Every
-// failure mode (no published table, missing/old vigente_em, generation error,
+// failure mode (no published table, missing vigente_em, table older than the
+// max age counted from the later of vigente_em and published_at, generation error,
 // no table_found) falls back to the warning — only ever wrong in the safe
 // direction. With several published tables, all go into the prompt, but the
 // suggestion is only trusted if every one of them is within the max age.
@@ -96,14 +114,11 @@ export async function generateLiberaCredResumptionSuggestion(
     return { description: buildOutdatedWarning(), outdated: true };
   }
 
-  const dates = tables.map((t) => t.vigente_em);
-  const anyOutdated = dates.some(
-    (d) => !d || isLiberaCredTableOutdated(d, null, params.todayISODate, params.tableMaxAgeDays)
-  );
+  const anyOutdated = tables.some((t) => isPublishedTableOutdated(t, params.todayISODate, params.tableMaxAgeDays));
   if (anyOutdated) {
     return { description: buildOutdatedWarning(), outdated: true };
   }
-  const latestDate = (dates as string[]).reduce((a, b) => (a > b ? a : b));
+  const latestDate = tables.map((t) => t.vigente_em as string).reduce((a, b) => (a > b ? a : b));
 
   let suggestion: z.infer<typeof suggestionSchema>;
   try {
