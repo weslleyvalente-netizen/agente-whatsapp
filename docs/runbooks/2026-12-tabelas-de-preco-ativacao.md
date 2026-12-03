@@ -56,11 +56,21 @@ Na tela Tabelas de preço:
 
 ## 4. Teste no Playground
 
-O Playground é só leitura e seguro. As chaves `consult_consorcio` e `consult_liberacred` são ligadas **somente na configuração em rascunho do agente, nunca na publicada**. Testar:
+O Playground é só leitura e seguro. O rascunho do agente no editor ficou defasado em relação à produção (última publicação pelo editor em 13/10; o prompt de produção foi editado direto depois). Por isso, antes de testar:
+
+1. Basear o rascunho numa cópia do prompt de produção **atual**: usar o arquivo de backup da seção 5 ou ler o prompt direto da produção (leitura apenas). Se for fazer o backup agora, ele precisa de autorização do dono, como na seção 5.
+2. No rascunho, aplicar também a troca da seção 6 (mesmos blocos, texto da seção 7), em `# Preços` e em `agent_configs.knowledge.precos_notas` do rascunho.
+3. Ligar `consult_consorcio` e `consult_liberacred` **somente na configuração em rascunho, nunca na publicada**.
+4. **Nunca publicar o rascunho pelo editor.** A troca em produção continua sendo a edição direta, com backup, das seções 5 e 6.
+5. O teste "Libera Cred da FZ25" exige a tabela publicada na seção 3.
+
+Testar:
 - "CG 160 Titan em 60x": deve cotar pelo `consultarConsorcio` e citar a coleta;
 - "carro de 38 mil": conferir se o retorno é coerente (cotação, `ok_multi` ou oferta do consultor);
 - "Libera Cred da FZ25": deve vir do `consultarLiberaCred`, citando a data da tabela;
 - "Bros 160": modelo sem regra, deve oferecer o consultor e não cotar.
+
+Só depois de o teste passar com o texto novo no rascunho é que se fazem as seções 5 a 8 em produção, cada uma com autorização do dono.
 
 Se algo estranho aparecer, voltar à seção 3 (regras e tabela) antes de seguir.
 
