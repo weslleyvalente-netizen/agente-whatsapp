@@ -177,4 +177,13 @@ describe("matchLiberaCredModelos", () => {
     expect(matchLiberaCredModelos(modelos, "crosser")).toEqual(["Crosser S", "Crosser Z"]);
   });
   it("nenhum", () => expect(matchLiberaCredModelos(modelos, "fazer 250")).toEqual([]));
+  it("número de modelo que a linha não tem não casa; ano não conta", () => {
+    const m = ["Lander", "FZ25", "MT-03", "Factor 150"];
+    expect(matchLiberaCredModelos(m, "Lander 300")).toEqual([]);
+    expect(matchLiberaCredModelos(m, "MT-09")).toEqual([]);
+    expect(matchLiberaCredModelos(m, "Factor 125")).toEqual([]);
+    expect(matchLiberaCredModelos(m, "Lander 2025")).toEqual(["Lander"]);
+    expect(matchLiberaCredModelos(m, "fz 25")).toEqual(["FZ25"]);
+    expect(matchLiberaCredModelos(m, "mt 03")).toEqual(["MT-03"]);
+  });
 });

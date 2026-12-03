@@ -5,6 +5,7 @@ import {
   DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG,
   formatBRL,
   isLiberaCredTableExpired,
+  isModelNumber,
   normalizeModelText,
   toISODateInTimeZone,
   type LiberaCredRow,
@@ -32,16 +33,19 @@ function isSubset(a: Set<string>, b: Set<string>): boolean {
  * - "citados": todas as palavras do modelo da tabela estão na fala; fica só o mais longo (o mais específico);
  * - "mais específicos que a fala": todas as palavras da fala estão no modelo da tabela ("Factor 150" → "Factor 150" e "Factor 150 DX").
  * Mais de um modelo distinto = ambíguo: a MarIAna confirma com o cliente antes de apresentar valores.
+ * Número de modelo dito pelo cliente que não está no modelo da tabela ("Lander 300" × "Lander") não casa.
  */
 export function matchLiberaCredModelos(modelos: string[], fala: string): string[] {
   for (const toSet of [tokens, joinedTokens]) {
     const q = toSet(fala);
+    // Número de modelo da fala ("Lander 300") tem de estar no modelo da tabela; ano não conta.
+    const numbers = [...q].filter(isModelNumber);
     let best = 0;
     let cited: string[] = [];
     const specific: string[] = [];
     for (const m of modelos) {
       const row = toSet(m);
-      if (isSubset(row, q)) {
+      if (isSubset(row, q) && numbers.every((n) => row.has(n))) {
         if (row.size > best) {
           best = row.size;
           cited = [m];

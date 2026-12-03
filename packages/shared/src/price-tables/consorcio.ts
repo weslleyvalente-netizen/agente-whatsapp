@@ -84,6 +84,11 @@ export function matchConsorcioRule(rules: ConsorcioRule[], text: string): Consor
   return best;
 }
 
+/** Número que identifica modelo/versão (1 a 4 dígitos), exceto ano (1990–2039). */
+export function isModelNumber(w: string): boolean {
+  return /^\d{1,4}$/.test(w) && !/^(19[9]\d|20[0-3]\d)$/.test(w);
+}
+
 export type ConsorcioRuleMatch =
   | { kind: "unico"; rule: ConsorcioRule }
   | { kind: "ambiguo"; rules: ConsorcioRule[] }
@@ -128,8 +133,15 @@ export function resolveConsorcioRuleMatch(rules: ConsorcioRule[], text: string):
     if (isSpecific) specific.push(rule);
   }
 
+  // Número de modelo dito pelo cliente ("Tracer 9", "XMAX 250", "Lander 300") tem de existir na regra (rótulo,
+  // apelidos ou bem do site); senão é outro modelo e não pode ser cotado como se fosse o pedido. Ano não conta.
+  const modelNumbers = [...textWords].filter(isModelNumber);
+  const ruleHasNumbers = (r: ConsorcioRule) => {
+    const ws = new Set([r.label, ...r.aliases, r.site_bem].flatMap(words));
+    return modelNumbers.every((n) => ws.has(n));
+  };
   const byId = new Map<string, ConsorcioRule>();
-  for (const r of [...cited, ...specific]) byId.set(r.id, r);
+  for (const r of [...cited, ...specific]) if (ruleHasNumbers(r)) byId.set(r.id, r);
   const found = [...byId.values()];
   if (found.length === 0) return { kind: "nenhum" };
   if (found.length === 1) return { kind: "unico", rule: found[0]! };

@@ -137,7 +137,7 @@ describe("matchConsorcioRule / normalizeModelText", () => {
       r("mt07", "MT-07", ["mt 07", "mt07"]),
       r("titan", "CG 160 Titan (Honda)", ["cg 160 titan", "titan 160", "cg titan", "titan"]),
       r("fan", "CG 160 Fan (Honda)", ["cg 160 fan", "fan 160", "cg fan", "fan"]),
-      r("nmax", "NMAX", ["nmax", "n max"]),
+      { ...r("nmax", "NMAX", ["nmax", "n max"]), site_bem: "NMAX CONNECTED 160 ABS - 110% TOP" },
       r("off", "Aerox", ["aerox"], false),
     ];
     const ids = (t: string) => {
@@ -167,6 +167,38 @@ describe("matchConsorcioRule / normalizeModelText", () => {
     expect(ids("Bros 160")).toBeNull();
     expect(ids("160")).toBeNull();
     expect(ids("Bros")).toBeNull();
+  });
+
+  it("resolveConsorcioRuleMatch: número de modelo que a regra não tem nunca vira outro modelo (ano não conta)", () => {
+    const r = (id: string, label: string, aliases: string[], site_bem: string) =>
+      ({ id, label, aliases, site_bem, produto: "Motocicletas", observacao: null, ativo: true });
+    const rules = [
+      r("t7", "Tracer 7", ["tracer 7", "tracer"], "TRACER 7"),
+      r("x", "XMAX 300", ["xmax", "x max"], "XMAX 300 CONNECTED"),
+      r("l", "Lander 250", ["lander", "xtz 250"], "XTZ 250 LANDER ABS CONNECTED - 110% TOP"),
+      r("tn", "Ténéré 700", ["tenere 700", "tenere"], "TÉNÉRÉ 700"),
+      r("n", "NMAX", ["nmax", "n max"], "NMAX CONNECTED 160 ABS - 110% TOP"),
+      r("m3", "MT-03", ["mt 03", "mt03"], "MT 03 ABS CONNECTED"),
+      r("m7", "MT-07", ["mt 07", "mt07"], "MT 07 ABS CONNECTED"),
+      r("fan", "CG 160 Fan (Honda)", ["cg 160 fan", "fan"], "FACTOR 150 ED"),
+    ];
+    const kind = (t: string) => {
+      const m = resolveConsorcioRuleMatch(rules, t);
+      return m.kind === "unico" ? m.rule.id : m.kind === "ambiguo" ? m.rules.map((x) => x.id).sort() : null;
+    };
+    expect(kind("Tracer 9 GT")).toBeNull();
+    expect(kind("XMAX 250")).toBeNull();
+    expect(kind("Lander 300")).toBeNull();
+    expect(kind("Ténéré 1200")).toBeNull();
+    expect(kind("MT-09")).toBeNull();
+    expect(kind("Fan 125")).toBeNull();
+    // continuam certos
+    expect(kind("Tracer")).toBe("t7");
+    expect(kind("XMAX 300 2025")).toBe("x");
+    expect(kind("NMAX 160")).toBe("n");
+    expect(kind("Lander 250")).toBe("l");
+    expect(kind("cg 160 fan 2024")).toBe("fan");
+    expect(kind("MT")).toEqual(["m3", "m7"]);
   });
 
   it("normaliza travessão e acento", () => {
