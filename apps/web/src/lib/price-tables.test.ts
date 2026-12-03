@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { canPublish, formatPrazos, parsePrazos, pendingFlags, ruleWarning, type LiberaCredTable } from "./price-tables";
+import { canPublish, formatPrazos, parseDecimal, parsePrazos, pendingFlags, ruleWarning, type LiberaCredTable } from "./price-tables";
 
 const base: LiberaCredTable = {
   id: "t1",
@@ -53,4 +53,15 @@ describe("pendingFlags / canPublish", () => {
 describe("ruleWarning", () => {
   it("avisa quando o bem saiu do site", () => expect(ruleWarning({ bem_no_site: false })).toBe("Bem não está mais no site"));
   it("sem aviso quando está no site", () => expect(ruleWarning({ bem_no_site: true })).toBeNull());
+});
+
+describe("parseDecimal", () => {
+  it("1.234,56 → 1234.56", () => expect(parseDecimal("1.234,56")).toBe(1234.56));
+  it("1234,5 → 1234.5", () => expect(parseDecimal("1234,5")).toBe(1234.5));
+  it("15.990 → 15990 (ponto de milhar)", () => expect(parseDecimal("15.990")).toBe(15990));
+  it("12.5 → 12.5", () => expect(parseDecimal("12.5")).toBe(12.5));
+  it("inválido → null", () => {
+    expect(parseDecimal("abc")).toBeNull();
+    expect(parseDecimal("")).toBeNull();
+  });
 });

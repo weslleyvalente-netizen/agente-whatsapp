@@ -1,4 +1,5 @@
 import { apiFetch } from "@/lib/api";
+import { parseBrNumber } from "@aula-agente/shared";
 import type {
   ConsorcioQuote,
   ConsorcioRule,
@@ -83,11 +84,9 @@ export function formatDateTimeBR(iso: string | null): string {
   return new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short", timeZone: "America/Sao_Paulo" }).format(d);
 }
 
+/** Regra pt-BR do shared: vírgula é decimal; "15.990" (ponto + 3 dígitos) é milhar; "12.5" é decimal. */
 export function parseDecimal(s: string): number | null {
-  const t = s.trim();
-  if (!t) return null;
-  const n = Number(t.includes(",") ? t.replace(/\./g, "").replace(",", ".") : t);
-  return Number.isFinite(n) ? n : null;
+  return parseBrNumber(s);
 }
 
 export function formatDecimalBR(n: number | null): string {
