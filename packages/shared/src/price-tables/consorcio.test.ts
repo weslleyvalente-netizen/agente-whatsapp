@@ -202,6 +202,46 @@ describe("cota reduzida sem crédito até a contemplação confirmado", () => {
     ]) expect(hasReducedInstallmentSignal(r)).toBe(true);
   });
 
+  it("percentual decimal (vírgula ou ponto) no formato '(NN% = R$ ...)' é sinal; percentual solto e TOP continuam não sendo", () => {
+    const tipo = "038 - SUPER GRUPO MASTER";
+    for (const bem of [
+      "AUTOMÓVEL R$40 MIL (72,5% = R$29.000 MIL)",
+      "AUTOMÓVEL R$40 MIL (72.5% = R$29.000 MIL)",
+      "AUTOMÓVEL R$40 MIL ( 72,50 % = R$29.000 MIL)",
+      "AUTOMÓVEL R$40 MIL (70% = R$28.000 MIL)",
+      "AUTOMÓVEL R$40 MIL (66,7% = R$26.680 MIL)",
+    ]) expect(hasReducedInstallmentSignal({ bem, tipo_venda: tipo }), bem).toBe(true);
+    for (const bem of [
+      "FZ25 FAZER ABS - 110% TOP",
+      "MT 03 ABS CONNECTED - TOP 110%",
+      "FLUO ABS HYBRID CONNECTED - 72,5%",
+      "50% - ARGO DRIVE 1.0 6V FLEX",
+      "AUTOMÓVEL R$40 MIL (110% TOP)",
+    ]) expect(hasReducedInstallmentSignal({ bem, tipo_venda: tipo }), bem).toBe(false);
+  });
+
+  it("percentual decimal no nome do bem sem o crédito até a contemplação confirmado: bloqueia e vai ao consultor", () => {
+    const base = rows.find((r) => r.valor_credito_efetivo != null)!;
+    for (const bem of ["AUTOMÓVEL R$40 MIL (72,5% = R$29.000 MIL)", "AUTOMÓVEL R$40 MIL (72.5% = R$29.000 MIL)"]) {
+      // Sem " PR" no tipo e sem crédito efetivo: só o nome do bem indica a redução.
+      const linha = { ...base, bem, tipo_venda: "038 - SUPER GRUPO MASTER", valor_credito: 40000, valor_credito_efetivo: null };
+      expect(buildConsorcioQuote([linha], bem, { ...opts, targets: [] }), bem).toEqual(BLOQUEIO);
+      // Efetivo maior ou igual ao cheio não confirma.
+      expect(buildConsorcioQuote([{ ...linha, valor_credito_efetivo: 40000 }], bem, opts), bem).toEqual(BLOQUEIO);
+      // Confirmado: cota reduzida com o percentual calculado dos créditos.
+      const q = ok(buildConsorcioQuote([{ ...linha, valor_credito_efetivo: 29000 }], bem, { ...opts, targets: [] }));
+      expect(q.parcela_reduzida_ate_contemplacao!.itens[0]!.percentual_ate_contemplacao).toBe(72.5);
+    }
+  });
+
+  it("crédito parcial e plano TOP com crédito efetivo nulo continuam cotados como planos normais", () => {
+    for (const bem of ["FLUO ABS HYBRID CONNECTED - 70%", "MT 03 ABS CONNECTED - TOP 110%"]) {
+      const q = ok(buildConsorcioQuote(rows, bem, opts));
+      expect(q.parcela_reduzida_ate_contemplacao, bem).toBeNull();
+      expect(q.itens.length, bem).toBeGreaterThan(0);
+    }
+  });
+
   it("na coleta real, todo plano com sinal de redução tem o crédito confirmado e nenhum plano sem sinal fica bloqueado", () => {
     const comSinal = rows.filter(hasReducedInstallmentSignal);
     expect(comSinal.length).toBeGreaterThan(0);
@@ -338,5 +378,25 @@ describe("helpers", () => {
     expect(reducedCreditPercent(20000, 30000)).toBe(66.7);
     expect(formatPercentBR(70)).toBe("70%");
     expect(formatPercentBR(66.7)).toBe("66,7%");
+  });
+
+  it("percentual nunca chega a 0% nem a 100% quando o crédito até a contemplação é menor que o cheio", () => {
+    expect(reducedCreditPercent(37990, 38000)).toBe(99.9);
+    expect(reducedCreditPercent(37999, 38000)).toBe(99.9);
+    expect(reducedCreditPercent(1, 38000)).toBe(0.1);
+    expect(reducedCreditPercent(30, 38000)).toBe(0.1);
+    expect(reducedCreditPercent(38000, 38000)).toBe(100);
+    expect(formatPercentBR(reducedCreditPercent(37990, 38000))).toBe("99,9%");
+    expect(formatPercentBR(reducedCreditPercent(1, 38000))).toBe("0,1%");
+    expect(renderReducedNotice("{percentual_ate_contemplacao}", { credito_ate_contemplacao: 37990, credito_cheio: 38000 })).toBe("99,9%");
+  });
+
+  it("percentual do item e do aviso vêm só dos créditos, também nos extremos", () => {
+    const base = rows.find((r) => r.valor_credito_efetivo != null)!;
+    const bem = "AUTOMÓVEL R$38 MIL (70% = R$26.600 MIL)";
+    const q = ok(buildConsorcioQuote([{ ...base, bem, valor_credito: 38000, valor_credito_efetivo: 37990 }], bem, { ...opts, targets: [] }));
+    expect(q.parcela_reduzida_ate_contemplacao!.itens[0]!.percentual_ate_contemplacao).toBe(99.9);
+    expect(q.parcela_reduzida_ate_contemplacao!.aviso).toContain("corresponde a 99,9% do crédito cheio");
+    expect(q.parcela_reduzida_ate_contemplacao!.aviso).not.toContain("70%");
   });
 });

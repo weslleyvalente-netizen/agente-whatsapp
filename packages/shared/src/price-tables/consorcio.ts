@@ -63,12 +63,12 @@ export type ConsorcioQuote =
 /**
  * Sinais de plano com parcela reduzida até a contemplação no site: tipo de venda "PARCELA REDUZIDA" ou terminado em
  * " PR" (ex.: "042 - SUPER GRUPO MASTER IPCA PR"), "reduzida/redutor/redução" no texto, ou o bem no formato
- * "(70% = R$ 21 MIL)". Percentual solto no nome ("110% TOP", "FLUO - 70%", "50% - ARGO") NÃO é sinal: é plano de
+ * "(70% = R$ 21 MIL)", com percentual inteiro ou decimal, vírgula ou ponto ("72,5%", "72.5%"). Percentual solto no nome ("110% TOP", "FLUO - 70%", "50% - ARGO") NÃO é sinal: é plano de
  * crédito parcial ou majorado, e ali o crédito informado já é o crédito do plano.
  */
 export function hasReducedInstallmentSignal(r: Pick<ColetaCredito, "bem" | "tipo_venda">): boolean {
   const reducao = /REDUZID|REDUTOR|REDU[CÇ][AÃ]O/i;
-  return reducao.test(r.tipo_venda) || reducao.test(r.bem) || /\bPR$/i.test(r.tipo_venda.trim()) || /\(\s*\d{1,3}\s*%\s*=/.test(r.bem);
+  return reducao.test(r.tipo_venda) || reducao.test(r.bem) || /\bPR$/i.test(r.tipo_venda.trim()) || /\(\s*\d{1,3}(?:[.,]\d+)?\s*%\s*=/.test(r.bem);
 }
 
 /** Crédito até a contemplação confirmado pelo site: número positivo e menor que o crédito cheio. */
@@ -80,9 +80,15 @@ export function isReducedCreditConfirmed(r: Pick<ColetaCredito, "valor_credito" 
 export const DEFAULT_REDUCED_QUOTA_NOTICE =
   "Esta cota tem parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao}, que corresponde a {percentual_ate_contemplacao} do crédito cheio de {credito_cheio}. Depois da contemplação vale o crédito cheio, e as condições dessa fase o consultor explica em detalhe.";
 
-/** Percentual do crédito cheio considerado até a contemplação, com até 1 casa (26.600 de 38.000 → 70; 29.000 de 40.000 → 72,5). */
+/**
+ * Percentual do crédito cheio considerado até a contemplação, calculado só dos dois créditos, com até 1 casa
+ * (26.600 de 38.000 → 70; 29.000 de 40.000 → 72,5). Quando o crédito até a contemplação é menor que o cheio, o
+ * arredondamento nunca chega a 100 nem a 0 (37.990 de 38.000 → 99,9), para não apresentar o plano como integral.
+ */
 export function reducedCreditPercent(creditoAteContemplacao: number, creditoCheio: number): number {
-  return Math.round((creditoAteContemplacao / creditoCheio) * 1000) / 10;
+  const arredondado = Math.round((creditoAteContemplacao / creditoCheio) * 1000) / 10;
+  if (creditoAteContemplacao > 0 && creditoAteContemplacao < creditoCheio) return Math.min(99.9, Math.max(0.1, arredondado));
+  return arredondado;
 }
 
 /** 70 → "70%"; 72.5 → "72,5%". */

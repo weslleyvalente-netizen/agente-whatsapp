@@ -218,7 +218,8 @@ Nunca calcule, estime nem informe a parcela depois da contemplação: diga que o
 Se prazo_solicitado_disponivel vier false, diga que o prazo pedido não está disponível e mostre o mais próximo.
 Não cite grupo nem vagas, a menos que o cliente pergunte.
 Se o campo reajuste for IPCA, avise o cliente do reajuste.
-Use os campos terminados em _fmt para falar valores.```
+Use os campos terminados em _fmt para falar valores.
+```
 
 Texto B (etapa B, no lugar do bloco do Libera Cred):
 
