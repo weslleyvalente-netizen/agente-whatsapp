@@ -199,3 +199,21 @@ export async function publishLiberaCredTable(db: SupabaseClient, orgId: string, 
   if (error) throw error;
   return mustGetTable(db, orgId, id);
 }
+
+/**
+ * Arquiva uma tabela publicada (a MarIAna deixa de cotar por ela). UPDATE guardado por organização e
+ * status: devolve null quando nada mudou (outra organização, inexistente ou não publicada).
+ */
+export async function archiveLiberaCredTable(db: SupabaseClient, orgId: string, id: string): Promise<LiberaCredTable | null> {
+  const { data, error } = await db
+    .from("liberacred_tables")
+    .update({ status: "archived" })
+    .eq("organization_id", orgId)
+    .eq("id", id)
+    .eq("status", "published")
+    .select("id")
+    .maybeSingle();
+  if (error) throw error;
+  if (!data) return null;
+  return mustGetTable(db, orgId, id);
+}

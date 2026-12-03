@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DEFAULT_PRICE_TABLE_SETTINGS } from "@aula-agente/shared";
 import {
+  archiveLiberaCredTable,
   getPriceTableSettings,
   publishLiberaCredTable,
   recordUnmatchedConsorcioQuery,
@@ -133,5 +134,25 @@ describe("listLiberaCredTables", () => {
     const { client } = fakeClient({ liberacred_tables: [{ data: [t] }] });
     const out = await listLiberaCredTables(client, "org");
     expect(out[0]!.rows.map((r) => r.modelo)).toEqual(["A", "B"]);
+  });
+});
+
+describe("archiveLiberaCredTable", () => {
+  it("arquiva só a publicada da organização (UPDATE com org, id e status published)", async () => {
+    const { client, calls } = fakeClient({ liberacred_tables: [{ data: { id: "t" } }, { data: { id: "t", status: "archived", liberacred_rows: [] } }] });
+    const out = await archiveLiberaCredTable(client, "org", "t");
+    const upd = calls.filter((c) => c.table === "liberacred_tables");
+    expect(upd.find((c) => c.op === "update")!.args[0]).toEqual({ status: "archived" });
+    const eqs = upd.slice(0, upd.findIndex((c) => c.op === "select")).filter((c) => c.op === "eq").map((c) => c.args);
+    expect(eqs).toEqual([["organization_id", "org"], ["id", "t"], ["status", "published"]]);
+    expect(out!.status).toBe("archived");
+  });
+  it("nenhuma linha atualizada (outra org, inexistente ou não publicada) devolve null", async () => {
+    const { client } = fakeClient({ liberacred_tables: [{ data: null }] });
+    expect(await archiveLiberaCredTable(client, "org", "t")).toBeNull();
+  });
+  it("propaga erro do banco", async () => {
+    const { client } = fakeClient({ liberacred_tables: [{ error: new Error("x") }] });
+    await expect(archiveLiberaCredTable(client, "org", "t")).rejects.toThrow("x");
   });
 });
