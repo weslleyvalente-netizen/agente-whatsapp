@@ -1,6 +1,6 @@
 # Runbook: ativação das tabelas de preço vivas
 
-Contexto: o consórcio passa a vir da coleta diária do site de grupos (ferramenta `consultarConsorcio`) e a tabela Libera Cred passa a ser importada de PDF e publicada pelo dono (ferramenta `consultarLiberaCred`). As duas ferramentas ficam atrás das chaves `consult_consorcio` e `consult_liberacred` em `tools_config`, desligadas por padrão. Este documento é só o roteiro: nada nele foi executado.
+Contexto: o consórcio passa a vir da coleta diária do site de grupos (ferramenta `consultarConsorcio`) e a tabela Libera Cred passa a ser importada de PDF e publicada pelo dono (ferramenta `consultarLiberaCred`). As duas ferramentas ficam atrás das chaves `consult_consorcio` e `consult_liberacred` em `tools_config`, desligadas por padrão. Este documento é só o roteiro: nada nele foi executado. A ativação é feita em **duas etapas independentes**: primeiro o Consórcio (etapa A), e só depois de validar as cotações reais, o Libera Cred (etapa B). Cada etapa tem o seu próprio rollback, que não mexe na outra.
 
 Regra geral: todo passo que toca a produção (migração, deploy, troca de prompt, mudança de chave) é feito **só depois de autorização do dono**. Nunca usar `supabase db push`.
 
@@ -70,102 +70,175 @@ Se a contagem de regras vier 0, a organização não existia no banco onde a mig
 
 1. Implantar os três serviços (API, worker, web) pelo EasyPanel, a partir do merge autorizado.
 2. Variável de ambiente `CONSORCIO_COLETA_BASE_URL`: lida pela ferramenta de consórcio (`packages/agent-runtime/src/price-tables/coleta-client.ts`). Se não existir, vale o padrão `https://ferramentas.motoetrilha.com.br`. Só definir se o endereço da coleta mudar.
-3. Com as chaves ainda desligadas, nada muda para o cliente: as ferramentas nem são registradas.
+3. Com as chaves ainda desligadas, nada muda para o cliente nem para a equipe:
+   - as ferramentas nem são registradas;
+   - a mensagem de retomada do Libera Cred (worker) continua no caminho antigo, idêntico ao de hoje; ela só passa a ler a tabela publicada no CRM quando `consult_liberacred` estiver ligada no agente. Em 03/12/2026 a retomada estava desligada na organização (`libera_cred_resumption_enabled = false`);
+   - as telas novas aparecem só para gestor, no menu Tabelas de preço.
 
-## 3. Revisão do dono e primeira tabela Libera Cred (só depois de autorização do dono)
+## 3. Revisão do dono e decisões antes de ativar (só depois de autorização do dono)
 
 Na tela Tabelas de preço:
 1. Consórcio: revisar as regras de modelo (a semente é um ponto de partida, o dono confere cada uma), os prazos aceitos e o texto do aviso da cota com parcela reduzida.
-   - Pedir ao dono atenção especial aos apelidos de uma palavra só: `factor`, `titan`, `fan`, `ttr`, `tracer`, `lander` e `zr`. O casamento procura todas as palavras do apelido na mensagem do cliente, então "Factor 125" cai na regra da Factor 150 (apelido `factor`) e "Fan 125" na da CG 160 Fan. Manter, trocar por apelidos de duas palavras ou apagar, conforme o dono decidir.
-2. Libera Cred: enviar o PDF do banco, conferir a grade, confirmar cada alerta da conferência (corrigido ou "está certo assim") e publicar a primeira tabela. Uma tabela também pode ser digitada sem PDF.
+   - Conferido em 03/12/2026 contra a coleta do dia: os 23 bens da semente existem no site com esses nomes exatos, todos com vagas e nenhum com parcela reduzida; até 250cc Yamaha usa "110% TOP" (a Neos aparece no site como "NEOS CONNECTED - 110%", sem a palavra TOP), acima de 250cc usa o plano sem TOP, CG 160 Fan → "FACTOR 150 ED" e CG 160 Titan → "FZ15 FAZER ABS", sem TOP.
+   - **Decisão do dono: FZ25.** A semente segue a regra "até 250cc = TOP" e manda a FZ25 para "FZ25 FAZER ABS - 110% TOP" (crédito R$ 31.294, 36x R$ 1.020,93 em 03/12). Já a FAQ ativa "Quais são os valores do consórcio da FZ25 / Fazer 250?" (id `1d2f760f-5de8-43e2-bcb6-56e366317a95`, de 30/09) usa o plano **sem** TOP (crédito R$ 28.502, 36x R$ 929,83 / 60x R$ 586,32 / 72x R$ 501,73, que batem com o site hoje). Antes da etapa A, o dono escolhe qual vale e, se for o sem TOP, troca o bem da regra "FZ25 Fazer" na tela.
+   - Modelo ambíguo: quando a fala do cliente serve para mais de uma regra ("Factor", "Factor 150", "Crosser", "Fazer", "MT", "CG 160"), a ferramenta devolve `ambiguo` com `modelos_possiveis`, sem valores, e a MarIAna pergunta qual antes de cotar. Use o "Testar" para conferir. Atenção ainda aos apelidos de uma palavra só (`titan`, `fan`, `ttr`, `tracer`, `lander`, `zr`): "Fan 125" cai na CG 160 Fan. A Factor 150 ED não tem mais os apelidos `factor` e `factor 150`, porque "Factor" sozinho serve para ED e DX e agora vira pergunta.
+2. Libera Cred: enviar o PDF do banco, conferir a grade, confirmar cada alerta da conferência (corrigido ou "está certo assim") e publicar. Uma tabela também pode ser digitada sem PDF.
    - Antes da primeira leitura de PDF: a leitura pela IA pode levar até ~120 s. Conferir que o proxy na frente da API (EasyPanel) aceita requisições desse tamanho de espera; com um limite menor, a tela mostra erro mesmo com a leitura dando certo.
-   - Publicar renova a validade usada pela mensagem de retomada do Libera Cred: o worker conta a idade a partir da data mais recente entre "Vigente em" e o dia da publicação (horário de Brasília). Publicar uma tabela é o gestor atestar que ela vale hoje.
+   - **Validade conta só pela data de vigência do documento** ("Vigente em"), nunca pela publicação: publicar ou republicar no CRM não renova uma tabela antiga. O limite é `organizations.settings.libera_cred_table_max_age_days` (30 dias em 03/12/2026). Passado o limite, a MarIAna responde `indisponivel` (não cota, oferece o consultor) e a retomada só traz o aviso. A tela mostra em cada tabela "Vale para a MarIAna até dd/mm/aaaa" ou "Vencida para a MarIAna desde dd/mm/aaaa", também na revisão antes de publicar.
+   - **Decisão do dono: limite de validade.** A tabela usada hoje no prompt é de 23/09/2026; com 30 dias, ela já está vencida desde 23/10/2026. Para a etapa B funcionar, ou o banco manda uma tabela com vigência recente, ou o dono aumenta o limite (mudança de configuração, só com autorização):
+     ```sql
+     -- leitura
+     SELECT settings->'libera_cred_table_max_age_days' FROM public.organizations WHERE id = 'cf01d00d-77f9-42bf-afd7-f22819f201c8';
+     -- só com autorização; trocar 90 pelo número de dias decidido
+     UPDATE public.organizations
+     SET settings = settings || '{"libera_cred_table_max_age_days": 90}'::jsonb
+     WHERE id = 'cf01d00d-77f9-42bf-afd7-f22819f201c8'
+     RETURNING settings->'libera_cred_table_max_age_days';
+     ```
+     O mesmo limite vale para a MarIAna, para a retomada do Libera Cred e para o aviso da tela.
    - Para tirar uma tabela do ar sem pôr outra no lugar, usar "Arquivar" em Tabelas vigentes: a MarIAna para de cotar por ela.
 
-## 4. Teste no Playground
+## 4. Teste no Playground (antes de cada etapa)
 
 O Playground é só leitura e seguro. O rascunho do agente no editor ficou defasado em relação à produção (última publicação pelo editor em 13/10; o prompt de produção foi editado direto depois). Por isso, antes de testar:
 
-1. Basear o rascunho numa cópia do prompt de produção **atual**: usar o arquivo de backup da seção 5 ou ler o prompt direto da produção (leitura apenas). Se for fazer o backup agora, ele precisa de autorização do dono, como na seção 5.
-2. No rascunho, aplicar também a troca da seção 6 (mesmos blocos, texto da seção 7), em `# Preços` e em `agent_configs.knowledge.precos_notas` do rascunho.
-3. Ligar `consult_consorcio` e `consult_liberacred` **somente na configuração em rascunho, nunca na publicada**.
-4. **Nunca publicar o rascunho pelo editor.** A troca em produção continua sendo a edição direta, com backup, das seções 5 e 6.
-5. O teste "Libera Cred da FZ25" exige a tabela publicada na seção 3.
+1. Basear o rascunho numa cópia do prompt de produção **atual**: usar o arquivo de backup da etapa ou ler o prompt direto da produção (leitura apenas).
+2. No rascunho, aplicar só a troca da etapa que vai ser testada (A ou B), com o texto exato dela.
+3. Ligar só a chave da etapa (`consult_consorcio` na A, `consult_liberacred` na B) **somente na configuração em rascunho, nunca na publicada**.
+4. **Nunca publicar o rascunho pelo editor.** A troca em produção é sempre a edição direta, com backup, descrita em cada etapa.
 
-Testar:
-- "CG 160 Titan em 60x": deve cotar pelo `consultarConsorcio` e citar a coleta;
-- "carro de 38 mil": conferir se o retorno é coerente (cotação, `ok_multi` ou oferta do consultor);
-- "Libera Cred da FZ25": deve vir do `consultarLiberaCred`, citando a data da tabela;
-- "Bros 160": modelo sem regra, deve oferecer o consultor e não cotar.
+Testes da etapa A (consórcio):
+- "CG 160 Titan em 60x": cota pela `consultarConsorcio` e cita a coleta;
+- "quero a Factor 150": pergunta se é ED ou DX antes de dar valores;
+- "imóvel de 300 mil": se vier cota com parcela reduzida, diz o crédito até a contemplação e que o cheio só vale depois de contemplado, repassando o aviso;
+- "Bros 160": sem regra, oferece o consultor e não cota;
+- "FZ25": confere se o valor dito é o do plano decidido na seção 3.
 
-Só depois de o teste passar com o texto novo no rascunho é que se fazem as seções 5 a 8 em produção, cada uma com autorização do dono.
+Testes da etapa B (Libera Cred), com a tabela publicada e dentro da validade:
+- "Libera Cred da FZ25": vem do `consultarLiberaCred` e cita a data da tabela;
+- "Libera Cred da Factor 150", com Factor 150 e Factor 150 DX na tabela: pergunta qual antes de dar valores;
+- com a tabela vencida (ex.: no rascunho, limite baixo): não cota e oferece o consultor.
 
-Se algo estranho aparecer, voltar à seção 3 (regras e tabela) antes de seguir.
+## Etapa A — Consórcio (cada passo só depois de autorização do dono)
 
-## 5. Backup do prompt de produção (só depois de autorização do dono)
+### A1. Backup
+Salvar, no arquivo `backup-prompt-mariana-AAAA-MM-DD.txt` (data do dia), o `system_prompt` atual do agente, o `agent_configs.knowledge.precos_notas` atual, o `tools_config` atual e a FAQ da FZ25 (`id`, `question`, `answer`, `is_active`):
 
-Salvar o prompt atual do agente em arquivo, no padrão `backup-prompt-mariana-AAAA-MM-DD.txt` (data do dia). Este arquivo é o ponto de retorno do rollback (seção 9).
+```sql
+SELECT id, name, is_active FROM public.agents WHERE organization_id = 'cf01d00d-77f9-42bf-afd7-f22819f201c8';
+SELECT id, tools_config, system_prompt FROM public.agents WHERE id = '<ID_DO_AGENTE>';
+SELECT id, question, answer, is_active FROM public.knowledge_faqs WHERE id = '1d2f760f-5de8-43e2-bcb6-56e366317a95';
+```
 
-## 6. Troca do texto no prompt (só depois de autorização do dono)
+### A2. Troca do texto do consórcio no prompt
+Nos dois lugares (prompt de produção e `agent_configs.knowledge.precos_notas`), em `# Preços`: sai o bloco que começa na linha `CONSÓRCIO YAMAHA — TABELA VIGENTE` e vai até a linha `Consórcio: usar somente valores da linha correta…`, inclusive. No lugar entra o texto A (seção "Textos novos"). O bloco do Libera Cred **fica como está** nesta etapa.
 
-Fazer a mesma troca em dois lugares: no prompt de produção e em `agent_configs.knowledge.precos_notas` (para uma publicação futura pelo editor não trazer a tabela de volta).
+### A3. FAQ da FZ25
+A FAQ `1d2f760f-…` manda "usar exclusivamente estes valores" de 30/09 e brigaria com a ferramenta. Desativar (reversível):
 
-Em `# Preços`, sai tudo desde a linha que começa em `LIBERACRED — TABELA OFICIAL` e tudo desde a linha que começa em `CONSÓRCIO YAMAHA — TABELA VIGENTE`, até a linha `Consórcio: usar somente valores da linha correta…` inclusive. No lugar entra o texto da seção 7, o dono aprova antes.
+```sql
+UPDATE public.knowledge_faqs SET is_active = false
+WHERE id = '1d2f760f-5de8-43e2-bcb6-56e366317a95'
+RETURNING id, is_active;
+```
 
-## 7. Texto novo (exato, para colar)
+### A4. Ligar só a chave do consórcio
+Direto na linha do agente publicado (`public.agents.tools_config`, que é o que a MarIAna lê), nunca pela seção Ferramentas do editor: o editor só mexe no rascunho (`agent_configs.tools_config`) e publicar pelo editor recompila o prompt a partir do rascunho defasado (seção 4).
+
+```sql
+UPDATE public.agents
+SET tools_config = tools_config || '{"consult_consorcio":true}'::jsonb
+WHERE id = '<ID_DO_AGENTE>'
+RETURNING id, tools_config->'consult_consorcio' AS consorcio, tools_config->'consult_liberacred' AS liberacred;
+```
+
+Vale a partir da próxima mensagem (o agente é lido do banco a cada mensagem; não precisa reiniciar).
+
+### A5. Acompanhar
+As 10 primeiras conversas com cotação de consórcio: valor citado bate com a ferramenta e com o site, coleta citada, ambíguos perguntados antes de cotar, aviso da cota reduzida repassado com os dois créditos, consultor oferecido nos casos sem cotação. Olhar também os modelos pedidos sem regra (tela de Consórcio) para o dono criar as regras que faltam.
+
+### Rollback A (desfaz só o consórcio; o Libera Cred não é tocado)
+1. Desligar a chave:
+   ```sql
+   UPDATE public.agents
+   SET tools_config = tools_config || '{"consult_consorcio":false}'::jsonb
+   WHERE id = '<ID_DO_AGENTE>'
+   RETURNING id, tools_config->'consult_consorcio' AS consorcio;
+   ```
+   Já resolve na próxima mensagem: a ferramenta some. Os passos 2 e 3 devolvem a tabela antiga ao prompt.
+2. Recolocar o bloco `CONSÓRCIO YAMAHA — TABELA VIGENTE…` do backup A1 no lugar do texto A, no prompt e em `precos_notas`.
+3. Reativar a FAQ: `UPDATE public.knowledge_faqs SET is_active = true WHERE id = '1d2f760f-5de8-43e2-bcb6-56e366317a95' RETURNING id, is_active;`
+
+## Etapa B — Libera Cred (só depois de a etapa A estar validada; cada passo com autorização)
+
+### B0. Pré-requisito
+Na tela, a tabela publicada mostra "Vale para a MarIAna até …" (não "Vencida"). Se estiver vencida, resolver antes pela seção 3 (tabela nova ou limite).
+
+### B1. Backup
+Novo arquivo `backup-prompt-mariana-AAAA-MM-DD.txt` com o `system_prompt`, os campos de `agent_configs.knowledge` que contêm as frases da B2 e o `tools_config` atuais (mesmas consultas da A1).
+
+### B2. Troca do texto do Libera Cred no prompt
+Nos dois lugares (prompt de produção e o campo correspondente em `agent_configs.knowledge`; procurar pelo texto):
+1. Em `# Preços`: sai o bloco que começa na linha `LIBERACRED — TABELA OFICIAL` e vai até a última linha antes do bloco do consórcio (a linha que começa com `Planos: 6x forma 50% entrada…`, inclusive). No lugar entra o texto B.
+2. Na seção "LiberaCred — funcionamento e planos", o trecho `(valores sempre na Base de Conhecimento — tabela "Libera Cred 23/09/2026"; nunca copiar, estimar ou recalcular aqui nem pelo preço do catálogo)` vira `(valores sempre pela ferramenta consultarLiberaCred; nunca copiar, estimar ou recalcular aqui nem pelo preço do catálogo)`.
+3. No "PLAYBOOK LIBERACRED", `Valores: somente Base de Conhecimento, tabela Libera Cred 23/09/2026.` vira `Valores: somente pela ferramenta consultarLiberaCred.`
+
+### B3. Ligar só a chave do Libera Cred
+
+```sql
+UPDATE public.agents
+SET tools_config = tools_config || '{"consult_liberacred":true}'::jsonb
+WHERE id = '<ID_DO_AGENTE>'
+RETURNING id, tools_config->'consult_consorcio' AS consorcio, tools_config->'consult_liberacred' AS liberacred;
+```
+
+Com esta chave ligada, a retomada do Libera Cred (se um dia for ligada na organização) também passa a usar a tabela publicada, com a mesma validade.
+
+### B4. Acompanhar
+As 10 primeiras conversas com Libera Cred: valor citado bate com a tabela publicada, data da tabela citada, modelo ambíguo perguntado antes, consultor oferecido quando `indisponivel`.
+
+### Rollback B (desfaz só o Libera Cred; o consórcio não é tocado)
+1. Desligar a chave:
+   ```sql
+   UPDATE public.agents
+   SET tools_config = tools_config || '{"consult_liberacred":false}'::jsonb
+   WHERE id = '<ID_DO_AGENTE>'
+   RETURNING id, tools_config->'consult_liberacred' AS liberacred;
+   ```
+2. Recolocar, do backup B1, o bloco `LIBERACRED — TABELA OFICIAL…` e as duas frases da B2 no prompt e em `agent_configs.knowledge`.
+
+## Textos novos (exatos, para colar; o dono aprova antes)
+
+Texto A (etapa A, no lugar do bloco do consórcio):
 
 ```text
-CONSÓRCIO E LIBERA CRED — USO DAS FERRAMENTAS
-Consórcio: sempre use a ferramenta consultarConsorcio; nunca cote de memória.
-Libera Cred: sempre use a ferramenta consultarLiberaCred; nunca cote de memória.
+CONSÓRCIO — USO DA FERRAMENTA
+Consórcio: sempre use a ferramenta consultarConsorcio; nunca cote de memória, de tabela antiga ou do histórico da conversa.
 Nunca informe um valor que a ferramenta não devolveu e nunca calcule parcela por conta própria.
-Cite sempre a coleta (consórcio) ou a data da tabela (Libera Cred) devolvida pela ferramenta.
-Se vier parcela_reduzida_ate_contemplacao, repasse o campo aviso exatamente como veio, sem alterar.
+Cite sempre a coleta devolvida pela ferramenta.
+Se o status for ambiguo, não cote: pergunte ao cliente qual dos modelos_possiveis ele quer e consulte de novo com o escolhido.
 Se o status for sem_regra, bem_sem_vagas ou indisponivel, não cote: diga que vai confirmar e ofereça o consultor.
-Libera Cred com modelo_nao_encontrado: confira modelos_disponiveis e consulte de novo com o nome exato; se não estiver na lista, ofereça o consultor.
+Cota com parcela reduzida (parcela_reduzida_ate_contemplacao): repasse o aviso exatamente como veio e diga sempre, juntos, o crédito até a contemplação (credito_ate_contemplacao_fmt) e que o crédito cheio (credito_cheio_fmt) só vale depois de contemplado; nunca apresente o crédito cheio como disponível antes da contemplação.
 Se prazo_solicitado_disponivel vier false, diga que o prazo pedido não está disponível e mostre o mais próximo.
 Não cite grupo nem vagas, a menos que o cliente pergunte.
 Se o campo reajuste for IPCA, avise o cliente do reajuste.
 Use os campos terminados em _fmt para falar valores.
 ```
 
-O bloco tem 12 linhas. Nomes de status conferidos no código: consórcio devolve `ok`, `ok_multi`, `sem_regra`, `bem_sem_vagas` e `indisponivel` (com prazo pedido, o `ok` traz `prazo_solicitado_disponivel`); Libera Cred devolve `ok`, `modelo_nao_encontrado` (com `modelos_disponiveis`, os modelos das tabelas publicadas) e `indisponivel`. O `reajuste` vale `"IPCA"` ou nulo. O aviso fica em `parcela_reduzida_ate_contemplacao.aviso`; nesse bloco, `valor_credito` já é o crédito até a contemplação e o cheio vem em `credito_cheio`.
+Texto B (etapa B, no lugar do bloco do Libera Cred):
 
-## 8. Ligar as chaves (só depois de autorização do dono)
+```text
+LIBERA CRED — USO DA FERRAMENTA
+Libera Cred: sempre use a ferramenta consultarLiberaCred; nunca cote de memória, de tabela antiga ou do histórico da conversa.
+Nunca informe um valor que a ferramenta não devolveu e nunca calcule parcela por conta própria.
+Cite sempre a data da tabela devolvida pela ferramenta e respeite as condicoes do programa.
+Se o status for ambiguo, não cote: pergunte ao cliente qual dos modelos_possiveis ele quer e consulte de novo com o escolhido.
+Com modelo_nao_encontrado: confira modelos_disponiveis e consulte de novo com o nome exato; se não estiver na lista, ofereça o consultor.
+Se o status for indisponivel (sem tabela publicada ou tabela vencida), não cote: diga que vai confirmar os valores atualizados e ofereça o consultor.
+Use os campos terminados em _fmt para falar valores.
+```
 
-As chaves são ligadas **direto na linha do agente publicado** (`public.agents.tools_config`, que é o que a MarIAna lê em produção), nunca pela seção Ferramentas do editor: o editor só mexe no rascunho (`agent_configs.tools_config`), e publicar pelo editor recompila o `system_prompt` a partir do rascunho defasado (`apps/api/src/services/agent-config.service.ts`), o que a seção 4 proíbe.
+Status conferidos no código: o consórcio devolve `ok`, `ok_multi`, `ambiguo` (com `modelos_possiveis`), `sem_regra`, `bem_sem_vagas` e `indisponivel` (com prazo pedido, o `ok` traz `prazo_solicitado_disponivel`). O Libera Cred devolve `ok`, `ambiguo` (com `modelos_possiveis`), `modelo_nao_encontrado` (com `modelos_disponiveis`, só de tabelas dentro da validade) e `indisponivel` (com `motivo: "tabela_vencida"` quando há tabela mas nenhuma vale). O `reajuste` vale `"IPCA"` ou nulo. Na cota reduzida, os itens trazem só `credito_ate_contemplacao(_fmt)` e `credito_cheio(_fmt)` (não há campo genérico `valor_credito`), e o aviso fica em `parcela_reduzida_ate_contemplacao.aviso`.
 
-1. Só depois da troca do texto (seção 6). Achar o id do agente e guardar o valor atual (backup, colar o resultado no arquivo de backup do dia):
-
-   ```sql
-   SELECT id, name, is_active FROM public.agents WHERE organization_id = 'cf01d00d-77f9-42bf-afd7-f22819f201c8';
-   SELECT id, tools_config FROM public.agents WHERE id = '<ID_DO_AGENTE>';
-   ```
-
-2. Ligar as duas chaves sem mexer nas outras:
-
-   ```sql
-   UPDATE public.agents
-   SET tools_config = tools_config || '{"consult_consorcio":true,"consult_liberacred":true}'::jsonb
-   WHERE id = '<ID_DO_AGENTE>'
-   RETURNING id, tools_config->'consult_consorcio' AS consorcio, tools_config->'consult_liberacred' AS liberacred;
-   ```
-
-   O rascunho do editor continua com as chaves desligadas; por isso o editor segue sem publicar (seção 4).
-3. Acompanhar as 10 primeiras conversas com cotação: valor citado bate com a ferramenta, coleta ou data citada, aviso da cota reduzida repassado, consultor oferecido nos casos sem cotação.
-4. Olhar também os modelos pedidos sem regra (`consorcio_unmatched_queries`, visíveis na tela de Consórcio) para o dono criar as regras que faltam.
-
-## 9. Rollback (só depois de autorização do dono)
-
-1. Desligar as duas chaves direto na linha do agente publicado (o inverso da seção 8):
-
-   ```sql
-   UPDATE public.agents
-   SET tools_config = tools_config || '{"consult_consorcio":false,"consult_liberacred":false}'::jsonb
-   WHERE id = '<ID_DO_AGENTE>'
-   RETURNING id, tools_config->'consult_consorcio' AS consorcio, tools_config->'consult_liberacred' AS liberacred;
-   ```
-
-   Se preferir voltar exatamente ao valor anterior, usar o `tools_config` guardado no backup da seção 8.
-2. Restaurar o prompt do arquivo de backup da seção 5 e o `agent_configs.knowledge.precos_notas` original.
-3. A migração fica no banco (as tabelas novas não afetam o resto); não há nada a desfazer nela.
+## Rollback total
+Fazer o Rollback B e depois o Rollback A (ou só um deles). A migração fica no banco: as tabelas novas não afetam o resto e não há nada a desfazer nela. Conversas em andamento não quebram, porque o histórico enviado à IA tem só o texto das mensagens, sem as chamadas de ferramenta.

@@ -126,12 +126,14 @@ Comportamento:
 1. **Resolve o bem**:
    - Para moto: casa `modelo` com `label` e `aliases` das regras ativas, sem acento e sem diferença de maiúsculas.
    - Sem regra: registra em `consorcio_unmatched_queries` e devolve `{status: "sem_regra"}`. A MarIAna diz que vai confirmar com o consultor e não cota.
+   - Ambíguo (a fala serve para mais de uma regra, ex.: "Factor 150", "Crosser", "Fazer"): devolve `{status: "ambiguo", modelos_possiveis}`, sem valores, e não registra como sem regra; a MarIAna pergunta qual antes de cotar (decisão do dono, 03/12).
    - Para carro e imóvel sem modelo: escolhe os bens do produto com `valor_credito` mais próximo de `credito_desejado`, até 3 opções.
 2. **Monta a cotação** a partir das linhas do `site_bem`. Os prazos configurados são **alvos**: para cada alvo usa o prazo disponível mais próximo (até 3 meses de distância; empate fica com o menor), sem repetir prazo, e nele pega a **menor parcela**. Exemplo da coleta de 02/12: alvos 36/48/60/72/80 na Factor 150 ED TOP dão 35x R$ 823,60, 48x R$ 620,03, 60x R$ 511,28, 75x R$ 427,92 e 80x R$ 403,43. Inclui sempre também a menor parcela disponível de todas. Para cada item devolve: prazo, parcela, `valor_credito`, `taxa_adm_pct`, `tipo_venda`, grupo e vagas.
 3. **Cota reduzida**: linhas com `valor_credito_efetivo` não nulo:
    - nunca se misturam com as normais;
    - vêm num bloco separado `parcela_reduzida_ate_contemplacao` com `credito_cheio`, `credito_ate_contemplacao` (o efetivo) e a parcela;
-   - trazem o texto de `reduced_quota_notice` já preenchido pelo código, não pelo modelo, para a MarIAna repassar. Texto padrão até o dono ajustar: "Atenção: esta é uma cota com parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao} (o crédito cheio do plano é {credito_cheio}). As condições depois da contemplação o consultor explica em detalhe."
+   - trazem o texto de `reduced_quota_notice` já preenchido pelo código, não pelo modelo, para a MarIAna repassar.
+   - na ferramenta, os itens reduzidos não têm campo genérico `valor_credito`: só `credito_ate_contemplacao` e `credito_cheio`, e a MarIAna diz sempre os dois juntos (decisão do dono, 03/12). Texto padrão até o dono ajustar: "Atenção: esta é uma cota com parcela reduzida até a contemplação. Até ser contemplado, o crédito considerado é de {credito_ate_contemplacao} (o crédito cheio do plano é {credito_cheio}). As condições depois da contemplação o consultor explica em detalhe."
 4. **Validade**:
    - Se `/status.last_success_at` for mais antigo que o limite (36 h) ou o site não responder, devolve `{status: "indisponivel"}` e a MarIAna não informa valores.
    - Sempre devolve `coletado_em`, formatado "coleta de dd/mm às hh:mm", para ela citar.
@@ -144,8 +146,10 @@ Entrada: `modelo?`.
 
 Comportamento:
 - Lê as tabelas `published`, uma por programa. Para cada programa devolve as linhas do modelo (ou todas, se não vier modelo), `conditions_text` e "tabela de dd/mm".
-- Modelo fora da tabela: `{status: "modelo_fora_do_programa"}`.
+- Modelo fora da tabela: `{status: "modelo_nao_encontrado", modelos_disponiveis}` (errata de 03/12: substitui `modelo_fora_do_programa`).
+- Modelo ambíguo (a fala serve para mais de um modelo da tabela, ex.: "Factor 150" com "Factor 150" e "Factor 150 DX"): `{status: "ambiguo", modelos_possiveis}`, sem valores; a MarIAna confirma com o cliente antes de cotar (decisão do dono, 03/12).
 - Sem tabela publicada: `{status: "indisponivel"}`.
+- **Validade** (decisão do dono, 03/12): conta só a partir de `vigente_em`; publicar não renova. Limite: `organizations.settings.libera_cred_table_max_age_days` (padrão 30). Tabela fora do limite não é usada; se nenhuma vale: `{status: "indisponivel", motivo: "tabela_vencida"}`.
 
 ### 8.4 Telas do CRM: menu "Tabelas de preço" (só gestor)
 
@@ -199,8 +203,8 @@ Libera Cred
     - em `sem_regra` ou `indisponivel`, não cotar e oferecer o consultor.
   - A mesma troca é feita em `agent_configs.knowledge.precos_notas`, para uma futura publicação pelo editor não trazer a tabela de volta.
   - O construtor entrega o texto novo exato num arquivo para o dono aprovar.
-- **Rollback**: desligar as duas chaves e restaurar o prompt do backup.
-- **Worker de retomada de Libera Cred**: passa a ler a tabela `published`, e não a busca de conhecimento. `isLiberaCredTableOutdated` usa `vigente_em`/`published_at`.
+- **Rollback**: por etapa e independente (decisão do dono, 03/12): ativar primeiro o Consórcio e depois o Libera Cred; cada rollback desliga só a sua chave e restaura só o seu bloco do prompt.
+- **Worker de retomada de Libera Cred**: com `consult_liberacred` ligada no agente, lê a tabela `published`, com a mesma validade da ferramenta (só `vigente_em`); com a chave desligada, segue o caminho antigo (busca de conhecimento), idêntico ao de antes (decisão do dono, 03/12: nada muda com as chaves desligadas).
 
 ### 8.6 Entrega em etapas (PRs separados, sem merge sem autorização)
 
