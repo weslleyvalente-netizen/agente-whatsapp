@@ -80,6 +80,8 @@ export async function runLiberaCredResumptionCheck(
 ): Promise<LiberaCredResumptionCheckResult> {
   const result: LiberaCredResumptionCheckResult = { created: 0, escalated: 0, suggestedLost: 0 };
   if (!org.settings?.libera_cred_resumption_enabled) return result;
+  // Tabela publicada no CRM só com a chave consult_liberacred ligada no agente; desligada, segue o caminho antigo.
+  const usePublishedTables = agent.tools_config?.consult_liberacred === true;
 
   const windowDays = org.settings.libera_cred_resumption_window_days ?? DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.window_days;
   const tableMaxAgeDays =
@@ -131,6 +133,7 @@ export async function runLiberaCredResumptionCheck(
 
       if (action === "escalate" && existingTask) {
         const suggestion = await generateLiberaCredResumptionSuggestion({
+          usePublishedTables,
           organizationId: org.id,
           agentId: agent.id,
           provider: agent.provider,
@@ -185,6 +188,7 @@ export async function runLiberaCredResumptionCheck(
     for (const { opp, daysStalled } of prioritized) {
       try {
         const suggestion = await generateLiberaCredResumptionSuggestion({
+          usePublishedTables,
           organizationId: org.id,
           agentId: agent.id,
           provider: agent.provider,

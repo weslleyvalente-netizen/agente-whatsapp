@@ -1,9 +1,10 @@
 import { describe, it, expect, vi, afterEach } from "vitest";
 
-const { generateObject, createModel, getPublishedLiberaCredTables } = vi.hoisted(() => ({
+const { generateObject, createModel, getPublishedLiberaCredTables, fromKnowledge } = vi.hoisted(() => ({
   generateObject: vi.fn(),
   createModel: vi.fn(),
   getPublishedLiberaCredTables: vi.fn(),
+  fromKnowledge: vi.fn(),
 }));
 
 vi.mock("ai", () => ({ generateObject }));
@@ -11,6 +12,9 @@ vi.mock("@aula-agente/agent-runtime", () => ({ createModel }));
 vi.mock("@aula-agente/database", () => ({
   getAdminClient: () => ({}),
   getPublishedLiberaCredTables,
+}));
+vi.mock("./libera-cred-resumption-message-legacy.js", () => ({
+  generateLiberaCredResumptionSuggestionFromKnowledge: fromKnowledge,
 }));
 
 import {
@@ -20,6 +24,7 @@ import {
 } from "./libera-cred-resumption-message.js";
 
 const baseParams = {
+  usePublishedTables: true,
   organizationId: "org-1",
   agentId: "agent-1",
   provider: "anthropic" as const,
@@ -99,34 +104,34 @@ describe("generateLiberaCredResumptionSuggestion", () => {
     expect(generateObject).not.toHaveBeenCalled();
   });
 
-  it("publishing renews freshness: vigente_em 2026-01-08 published 2026-12-01 is fresh on 2026-12-03 (max 30)", async () => {
+  it("publishing does NOT renew validity: vigente_em 2026-01-08 published 2026-12-01 is outdated on 2026-12-03 (max 30)", async () => {
     getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-01-08", published_at: "2026-12-01T13:00:00Z" })]);
-    createModel.mockReturnValue("mock-model");
-    generateObject.mockResolvedValue(okObject);
-
-    const result = await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 });
-
-    expect(result.outdated).toBe(false);
-    expect(generateObject).toHaveBeenCalledTimes(1);
-    expect(result.description.endsWith(" (tabela vigente em 08/01/2026)")).toBe(true);
-  });
-
-  it("published_at counts by its Brasília date (02:00Z on 2026-11-04 is 2026-11-03 in BRT)", async () => {
-    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-01-08", published_at: "2026-11-04T02:00:00Z" })]);
-    createModel.mockReturnValue("mock-model");
-    generateObject.mockResolvedValue(okObject);
-    // 2026-11-03 → 2026-12-03 = 30 dias: ainda vale; 2026-12-04 = 31 dias: desatualizada.
-    expect((await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 })).outdated).toBe(false);
-    expect((await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30, todayISODate: "2026-12-04" })).outdated).toBe(true);
-  });
-
-  it("both old (vigente_em 2026-01-08, published 2026-10-01): outdated on 2026-12-03 with max 30", async () => {
-    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-01-08", published_at: "2026-10-01T13:00:00Z" })]);
 
     const result = await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 });
 
     expect(result).toEqual({ description: buildOutdatedWarning(), outdated: true });
     expect(generateObject).not.toHaveBeenCalled();
+  });
+
+  it("validity counts only from vigente_em: 2026-11-03 is valid on 2026-12-03 (30 days) and outdated on 2026-12-04", async () => {
+    getPublishedLiberaCredTables.mockResolvedValue([table({ vigente_em: "2026-11-03", published_at: "2026-11-30T13:00:00Z" })]);
+    createModel.mockReturnValue("mock-model");
+    generateObject.mockResolvedValue(okObject);
+    expect((await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30 })).outdated).toBe(false);
+    expect((await generateLiberaCredResumptionSuggestion({ ...baseParams, tableMaxAgeDays: 30, todayISODate: "2026-12-04" })).outdated).toBe(true);
+  });
+
+  it("with the consult_liberacred key off, uses the old knowledge-base path and never reads published tables", async () => {
+    fromKnowledge.mockResolvedValue({ description: "antigo", outdated: false });
+
+    const result = await generateLiberaCredResumptionSuggestion({ ...baseParams, usePublishedTables: false });
+
+    expect(result).toEqual({ description: "antigo", outdated: false });
+    expect(getPublishedLiberaCredTables).not.toHaveBeenCalled();
+    expect(generateObject).not.toHaveBeenCalled();
+    const passed = fromKnowledge.mock.calls[0][0];
+    expect(passed).not.toHaveProperty("usePublishedTables");
+    expect(passed).toMatchObject({ organizationId: "org-1", agentId: "agent-1", tableMaxAgeDays: 60, todayISODate: "2026-12-03" });
   });
 
   it("warning reads naturally and the system prompt has no stale instructions", () => {

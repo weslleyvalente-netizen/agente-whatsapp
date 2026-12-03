@@ -2,7 +2,8 @@ import { generateObject } from "ai";
 import { z } from "zod";
 import { createModel } from "@aula-agente/agent-runtime";
 import { getAdminClient, getPublishedLiberaCredTables, type LiberaCredTable } from "@aula-agente/database";
-import { formatBRL, isLiberaCredTableOutdated, type LLMProvider } from "@aula-agente/shared";
+import { formatBRL, isLiberaCredTableExpired, type LLMProvider } from "@aula-agente/shared";
+import { generateLiberaCredResumptionSuggestionFromKnowledge } from "./libera-cred-resumption-message-legacy.js";
 
 export function buildLiberaCredSuggestionSystemPrompt(): string {
   return (
@@ -31,27 +32,20 @@ const suggestionSchema = z.object({
   table_found: z.boolean(),
 });
 
-/** Data (AAAA-MM-DD) de um instante no horário de Brasília. */
-function dateInBRT(iso: string | null): string | null {
-  if (!iso) return null;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return null;
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo", year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
-}
-
 /**
- * Validade de uma tabela publicada: conta a partir da data MAIS RECENTE entre vigente_em e a data
- * (em Brasília) de published_at — publicar é o gestor atestando que a tabela vale hoje. Sem vigente_em,
- * é desatualizada.
+ * Validade de uma tabela publicada: conta SÓ a partir da vigência do documento (vigente_em). Publicar no CRM não
+ * renova a validade de uma tabela antiga. Sem vigente_em, é desatualizada.
  */
 function isPublishedTableOutdated(t: LiberaCredTable, todayISODate: string, maxAgeDays: number): boolean {
-  if (!t.vigente_em) return true;
-  const published = dateInBRT(t.published_at);
-  const reference = published && published > t.vigente_em ? published : t.vigente_em;
-  return isLiberaCredTableOutdated(reference, null, todayISODate, maxAgeDays);
+  return isLiberaCredTableExpired(t.vigente_em, todayISODate, maxAgeDays);
 }
 
 export interface GenerateLiberaCredResumptionSuggestionParams {
+  /**
+   * true só quando a chave consult_liberacred está ligada no agente. Desligada, usa o caminho antigo (base de
+   * conhecimento), idêntico ao de antes das tabelas de preço.
+   */
+  usePublishedTables: boolean;
   organizationId: string;
   agentId: string;
   provider: LLMProvider;
@@ -94,13 +88,17 @@ function buildTablesPrompt(tables: LiberaCredTable[]): string {
 // a ready-to-copy message grounded in the tables the manager published in the
 // CRM (never estimated), or a warning that no fresh table is available. Every
 // failure mode (no published table, missing vigente_em, table older than the
-// max age counted from the later of vigente_em and published_at, generation error,
+// max age counted only from vigente_em, generation error,
 // no table_found) falls back to the warning — only ever wrong in the safe
 // direction. With several published tables, all go into the prompt, but the
 // suggestion is only trusted if every one of them is within the max age.
 export async function generateLiberaCredResumptionSuggestion(
   params: GenerateLiberaCredResumptionSuggestionParams
 ): Promise<LiberaCredSuggestionResult> {
+  if (!params.usePublishedTables) {
+    const { usePublishedTables: _off, ...legacyParams } = params;
+    return generateLiberaCredResumptionSuggestionFromKnowledge(legacyParams);
+  }
   const db = getAdminClient();
 
   let tables: LiberaCredTable[] = [];
