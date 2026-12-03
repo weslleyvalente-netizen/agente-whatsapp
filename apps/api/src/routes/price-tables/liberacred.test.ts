@@ -3,7 +3,7 @@ import {describe,it,expect,vi,beforeEach} from 'vitest';
 const org='00000000-0000-0000-0000-000000000001',tid='00000000-0000-0000-0000-0000000000aa';
 const st=vi.hoisted(()=>({
  role:'owner',table:null as any,published:[] as any[],
- extract:vi.fn(),create:vi.fn(),replace:vi.fn(),publish:vi.fn(),upload:vi.fn(),remove:vi.fn(),sign:vi.fn(),
+ extract:vi.fn(),create:vi.fn(),replace:vi.fn(),publish:vi.fn(),upload:vi.fn(),remove:vi.fn(),sign:vi.fn(),archive:vi.fn(),
  publishErr:null as any,
 }));
 vi.mock('../../middleware/auth.js',()=>({authMiddleware:async(req:any)=>{req.user={id:'u1',memberships:[{organization_id:'00000000-0000-0000-0000-000000000001',role:st.role}]};}}));
@@ -17,6 +17,7 @@ vi.mock('@aula-agente/database',()=>({
  getLiberaCredTable:async()=>st.table,
  createLiberaCredDraft:async(...a:any[])=>{st.create(...a);return {id:tid,status:'draft',...a[2]};},
  replaceLiberaCredDraft:async(...a:any[])=>{st.replace(...a);return {id:tid,status:'draft',...a[3]};},
+ archiveLiberaCredTable:async(...a:any[])=>st.archive(...a),
  publishLiberaCredTable:async(...a:any[])=>{if(st.publishErr)throw st.publishErr;st.publish(...a);return {id:tid,status:'published'};},
 }));
 import routes from './index.js';
@@ -57,5 +58,10 @@ describe('liberacred rotas',()=>{
  it('publicar com erro, mesmo reconhecido → 409',async()=>{st.table=draft({rows:[row({valor_entrada:999})],acknowledged_flags:['entrada:FZ25:30']});const r=await call('POST','/drafts/'+tid+'/publish');expect(r.statusCode).toBe(409);expect(st.publish).not.toHaveBeenCalled();});
  it('erro do banco ao publicar vira 409 com a mensagem',async()=>{st.publishErr={code:'P0001',message:'Tabela sem linhas não pode ser publicada'};const r=await call('POST','/drafts/'+tid+'/publish');expect(r.statusCode).toBe(409);expect(r.json().error).toBe('Tabela sem linhas não pode ser publicada');});
  it('publicar tabela inexistente → 404',async()=>{st.table=null;expect((await call('POST','/drafts/'+tid+'/publish')).statusCode).toBe(404);});
+ it('arquivar a publicada → 200 com status archived',async()=>{st.table=draft({status:'published'});st.archive.mockResolvedValue({...draft(),status:'archived'});const r=await call('POST','/'+tid+'/archive');expect(r.statusCode).toBe(200);expect(r.json().status).toBe('archived');expect(st.archive).toHaveBeenCalledWith(expect.anything(),org,tid);});
+ it('arquivar inexistente ou de outra organização → 404; id inválido → 404',async()=>{st.table=null;expect((await call('POST','/'+tid+'/archive')).statusCode).toBe(404);expect((await call('POST','/nao-e-uuid/archive')).statusCode).toBe(404);expect(st.archive).not.toHaveBeenCalled();});
+ it('arquivar rascunho ou já arquivada → 409',async()=>{st.table=draft();const r=await call('POST','/'+tid+'/archive');expect(r.statusCode).toBe(409);expect(r.json().error).toBe('Só tabelas vigentes podem ser arquivadas');st.table=draft({status:'archived'});expect((await call('POST','/'+tid+'/archive')).statusCode).toBe(409);expect(st.archive).not.toHaveBeenCalled();});
+ it('arquivar quando outra ação mudou o status no meio → 409',async()=>{st.table=draft({status:'published'});st.archive.mockResolvedValue(null);expect((await call('POST','/'+tid+'/archive')).statusCode).toBe(409);});
+ it('arquivar como não-gestor → 403',async()=>{st.role='member';st.table=draft({status:'published'});expect((await call('POST','/'+tid+'/archive')).statusCode).toBe(403);expect(st.archive).not.toHaveBeenCalled();});
  it('GET pdf: URL de 600s; sem PDF → 404',async()=>{st.table=draft({source_pdf_path:org+'/a.pdf'});const r=await call('GET','/'+tid+'/pdf');expect(r.statusCode).toBe(200);expect(r.json()).toEqual({url:'https://s/x'});expect(st.sign).toHaveBeenCalledWith(org+'/a.pdf',600);st.table=draft();expect((await call('GET','/'+tid+'/pdf')).statusCode).toBe(404);});
 });

@@ -3,7 +3,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import multipart from '@fastify/multipart';
 import {z} from 'zod';
 import {consorcioRuleInputSchema,priceTableSettingsSchema,isColetaStale,liberaCredDraftUpdateSchema,checkLiberaCredDraft} from '@aula-agente/shared';
-import {listLiberaCredTables,getPublishedLiberaCredTables,getLiberaCredTable,createLiberaCredDraft,replaceLiberaCredDraft,publishLiberaCredTable,getAdminClient,listConsorcioRules,insertConsorcioRule,updateConsorcioRule,deleteConsorcioRule,getPriceTableSettings,upsertPriceTableSettings,listUnmatchedConsorcioQueries} from '@aula-agente/database';
+import {listLiberaCredTables,getPublishedLiberaCredTables,getLiberaCredTable,createLiberaCredDraft,replaceLiberaCredDraft,publishLiberaCredTable,archiveLiberaCredTable,getAdminClient,listConsorcioRules,insertConsorcioRule,updateConsorcioRule,deleteConsorcioRule,getPriceTableSettings,upsertPriceTableSettings,listUnmatchedConsorcioQueries} from '@aula-agente/database';
 import {getColetaSnapshot,resolveConsorcioQuote} from '@aula-agente/agent-runtime';
 import {authMiddleware} from '../../middleware/auth.js';
 import {isManager} from '../../lib/lead-visibility.js';
@@ -57,9 +57,18 @@ export default async function priceTablesRoutes(app:FastifyInstance){
   const parsed=consorcioRuleInputSchema.safeParse(req.body);
   if(!parsed.success)return reply.code(400).send({error:'Confira os dados da regra.'});
   if(mode==='update'&&!uuid.safeParse(req.params.ruleId).success)return reply.code(404).send({error:'Regra não encontrada'});
-  const snapshot=await getColetaSnapshot();
-  if(!snapshot)return reply.code(503).send({error:'Site de grupos indisponível; tente de novo em instantes'});
-  if(!snapshot.rows.some(r=>r.bem===parsed.data.site_bem))return reply.code(400).send({error:'Bem não encontrado no site de grupos'});
+  // Desativar a regra ou mexer só em nome/apelidos não depende do site: dá para corrigir com o site fora do ar.
+  let needsSite=true;
+  if(mode==='update'){
+   const current=(await listConsorcioRules(db(),req.params.organizationId)).find(r=>r.id===req.params.ruleId);
+   if(!current)return reply.code(404).send({error:'Regra não encontrada'});
+   needsSite=parsed.data.ativo&&parsed.data.site_bem!==current.site_bem;
+  }
+  if(needsSite){
+   const snapshot=await getColetaSnapshot();
+   if(!snapshot)return reply.code(503).send({error:'Site de grupos indisponível; tente de novo em instantes'});
+   if(!snapshot.rows.some(r=>r.bem===parsed.data.site_bem))return reply.code(400).send({error:'Bem não encontrado no site de grupos'});
+  }
   try{
    if(mode==='create')return reply.code(201).send(await insertConsorcioRule(db(),req.params.organizationId,parsed.data,user(req)));
    return await updateConsorcioRule(db(),req.params.organizationId,req.params.ruleId!,parsed.data,user(req));
@@ -78,7 +87,7 @@ export default async function priceTablesRoutes(app:FastifyInstance){
  });
  app.put<{Params:Params}>(prefix+'/settings',async(req,reply)=>{
   const parsed=priceTableSettingsSchema.safeParse(req.body);
-  if(!parsed.success)return reply.code(400).send({error:'Confira as configurações informadas.'});
+  if(!parsed.success)return reply.code(400).send({error:parsed.error.issues.find(i=>i.code==='custom')?.message??'Confira as configurações informadas.'});
   return upsertPriceTableSettings(db(),req.params.organizationId,parsed.data,user(req));
  });
  app.post<{Params:Params}>(prefix+'/consorcio/preview',async(req,reply)=>{
@@ -156,6 +165,17 @@ export default async function priceTablesRoutes(app:FastifyInstance){
   if(flags.some(f=>f.level==='erro'||!ack.has(f.id)))return reply.code(409).send({error:'Há alertas sem confirmação',flags});
   try{return await publishLiberaCredTable(db(),org,id!,user(req));}
   catch(e){const m=dbMessage(e);if(m)return reply.code(409).send({error:m});throw e;}
+ });
+
+ // Arquiva a tabela vigente: a MarIAna para de cotar por ela.
+ app.post<{Params:Params}>(lc+'/:tableId/archive',async(req,reply)=>{
+  const org=req.params.organizationId,id=tableId(req);
+  const current=id?await getLiberaCredTable(db(),org,id):null;
+  if(!current)return reply.code(404).send({error:'Tabela não encontrada'});
+  if(current.status!=='published')return reply.code(409).send({error:'Só tabelas vigentes podem ser arquivadas'});
+  const archived=await archiveLiberaCredTable(db(),org,id!);
+  if(!archived)return reply.code(409).send({error:'Só tabelas vigentes podem ser arquivadas'});
+  return archived;
  });
 
  app.get<{Params:Params}>(lc+'/:tableId/pdf',async(req,reply)=>{

@@ -1,7 +1,7 @@
 import { generateObject } from "ai";
 import { getAdminClient, getAgentsByOrganization, getPublishedLiberaCredTables, getPriceTableSettings, recordAiUsageEvent } from "@aula-agente/database";
 import { createModel, resolveApiKey, extractTokenUsage } from "@aula-agente/agent-runtime";
-import { liberaCredExtractionSchema, checkLiberaCredDraft, type LiberaCredExtraction, type LiberaCredFlag } from "@aula-agente/shared";
+import { liberaCredExtractionSchema, checkLiberaCredDraft, normalizeModelText, type LiberaCredExtraction, type LiberaCredFlag } from "@aula-agente/shared";
 
 export const NO_ANTHROPIC_AGENT_ERROR = "Nenhum agente Anthropic ativo para ler o PDF";
 
@@ -22,6 +22,17 @@ export function normalizeVigencia(v: string | null | undefined): string | null {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
   const d = new Date(`${iso}T00:00:00Z`);
   return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? null : iso;
+}
+
+/**
+ * Com exatamente uma tabela publicada, um programa lido pela IA que fala em "Libera Cred" vira o nome da publicada:
+ * um nome um pouco diferente ("Libera Cred 12x e 18x") deixaria duas tabelas vigentes e as conferências sem comparação.
+ */
+export function defaultPrograma(aiPrograma: string, publishedProgramas: string[]): string {
+  const unicos = [...new Set(publishedProgramas)];
+  if (unicos.length !== 1) return aiPrograma;
+  const n = normalizeModelText(aiPrograma);
+  return n.includes("libera cred") || n.replace(/ /g, "").includes("liberacred") ? unicos[0]! : aiPrograma;
 }
 
 export async function extractLiberaCredFromPdf(params: {
@@ -67,13 +78,14 @@ export async function extractLiberaCredFromPdf(params: {
   }
   await record(result.usage);
   const parsed = liberaCredExtractionSchema.parse(result.object);
+  const [published, settings] = await Promise.all([getPublishedLiberaCredTables(db, params.organizationId), getPriceTableSettings(db, params.organizationId)]);
+  const aiPrograma = parsed.programa.trim().slice(0, 120) || "Libera Cred";
   const extraction: LiberaCredExtraction = {
     ...parsed,
-    programa: parsed.programa.trim().slice(0, 120) || "Libera Cred",
+    programa: defaultPrograma(aiPrograma, published.map((t) => t.programa)),
     vigente_em: normalizeVigencia(parsed.vigente_em),
   };
 
-  const [published, settings] = await Promise.all([getPublishedLiberaCredTables(db, params.organizationId), getPriceTableSettings(db, params.organizationId)]);
   const previous = published.find((t) => t.programa === extraction.programa && t.vigente_em) ?? null;
   const flags = checkLiberaCredDraft(extraction, previous ? { vigente_em: previous.vigente_em!, rows: previous.rows } : null, settings.liberacred_change_alert_pct);
   return { extraction, flags };

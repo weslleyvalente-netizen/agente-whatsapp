@@ -76,6 +76,25 @@ describe("extractLiberaCredFromPdf", () => {
     expect(r.extraction.vigente_em).toBeNull();
     expect(r.flags.map((f) => f.id)).toContain("sem-vigencia");
   });
+  it("com uma única tabela publicada, programa da IA com 'Libera Cred' usa o nome da publicada", async () => {
+    st.published = [{ programa: "Libera Cred Yamaha 0 km", status: "published", vigente_em: "2025-06-01", rows: [{ ...rows()[0], parcelas: { "12": 500, "18": 637.23 } }] }];
+    const generate = vi.fn(async () => ({ object: { ...extraction(), programa: "LIBERA CRED 12x e 18x" }, usage: {} })) as any;
+    const r = await extractLiberaCredFromPdf({ pdf, organizationId: "o", generate });
+    expect(r.extraction.programa).toBe("Libera Cred Yamaha 0 km");
+    // Com o mesmo programa, as conferências comparam com a publicada.
+    expect(r.flags.map((f) => f.id)).toContain("variacao:FZ25 FAZER ABS:30:12");
+  });
+  it("não troca o programa com duas publicadas ou quando a IA não fala em Libera Cred", async () => {
+    st.published = [
+      { programa: "Libera Cred A", status: "published", vigente_em: "2025-06-01", rows: [] },
+      { programa: "Libera Cred B", status: "published", vigente_em: "2025-06-01", rows: [] },
+    ];
+    const run = async (programa: string) =>
+      (await extractLiberaCredFromPdf({ pdf, organizationId: "o", generate: vi.fn(async () => ({ object: { ...extraction(), programa }, usage: {} })) as any })).extraction.programa;
+    expect(await run("Libera Cred 12x/18x")).toBe("Libera Cred 12x/18x");
+    st.published = [{ programa: "Libera Cred A", status: "published", vigente_em: "2025-06-01", rows: [] }];
+    expect(await run("Plano Moto Fácil")).toBe("Plano Moto Fácil");
+  });
   it("programa vazio vira Libera Cred", async () => {
     const r = await extractLiberaCredFromPdf({ pdf, organizationId: "o", generate: vi.fn(async () => ({ object: { ...extraction(), programa: "  " }, usage: {} })) as any });
     expect(r.extraction.programa).toBe("Libera Cred");
