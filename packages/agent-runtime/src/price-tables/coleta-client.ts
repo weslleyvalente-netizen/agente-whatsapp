@@ -38,6 +38,9 @@ const isPositive = (v: unknown): v is number => typeof v === "number" && Number.
 function pickColetaFields(r: Record<string, unknown>): ColetaCredito | null {
   if (!isPositive(r.parcela) || !isPositive(r.valor_credito) || !isPositive(r.prazo_contratado)) return null;
   if (typeof r.vagas !== "number" || !Number.isFinite(r.vagas) || r.vagas < 0) return null;
+  // Textos obrigatórios: sem eles a linha não é confiável (ex.: tipo_venda nulo quebraria a cotação).
+  if ([r.produto, r.grupo, r.bem, r.tipo_venda].some((v) => typeof v !== "string" || !v.trim())) return null;
+  if (typeof r.taxa_adm_pct !== "number" || !Number.isFinite(r.taxa_adm_pct) || r.taxa_adm_pct < 0) return null;
   return {
     produto: r.produto,
     grupo: r.grupo,

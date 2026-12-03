@@ -100,6 +100,11 @@ describe("getColetaSnapshot", () => {
       { ...base, vagas: -2 },
       { ...base, vagas: null },
       { ...base, parcela: Number.NaN },
+      { ...base, tipo_venda: null },
+      { ...base, bem: "" },
+      { ...base, grupo: 123 },
+      { ...base, produto: undefined },
+      { ...base, taxa_adm_pct: "18" },
     ];
     const f = router({ status: () => json(status), coleta: () => json({ ...fixture, creditos: [...fixture.creditos, ...bad] }) });
     const snap = await getColetaSnapshot({ fetchImpl: f });

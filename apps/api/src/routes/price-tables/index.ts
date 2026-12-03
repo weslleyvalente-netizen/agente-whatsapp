@@ -32,9 +32,11 @@ export default async function priceTablesRoutes(app:FastifyInstance){
    const msg=status===413?'Arquivo maior que 20 MB':(status===406||status===415||onImport)?'Envie um arquivo PDF':'Requisição inválida';
    return reply.code(status).send({error:msg});
   }
+  // Registra só a mensagem e o código do erro (nunca o corpo da requisição).
+  req.log.error({err:(error as {message?:string})?.message,code:(error as {code?:string})?.code},'price-tables: erro interno');
   return reply.code(503).send({error:'Serviço indisponível. Tente novamente em instantes.'});
  });
- app.register(multipart,{limits:{fileSize:MAX_PDF,files:1}});
+ app.register(multipart,{limits:{fileSize:MAX_PDF,files:1,fields:2,parts:3}});
  const db=()=>getAdminClient();
  const user=(req:FastifyRequest)=>req.user.id;
 

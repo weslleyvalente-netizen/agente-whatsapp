@@ -84,8 +84,12 @@ export async function runLiberaCredResumptionCheck(
   const usePublishedTables = agent.tools_config?.consult_liberacred === true;
 
   const windowDays = org.settings.libera_cred_resumption_window_days ?? DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.window_days;
+  // Mesma leitura da ferramenta consultarLiberaCred e da tela: só número > 0 vale; senão, o padrão.
+  const configuredMaxAge = org.settings.libera_cred_table_max_age_days;
   const tableMaxAgeDays =
-    org.settings.libera_cred_table_max_age_days ?? DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.table_max_age_days;
+    typeof configuredMaxAge === "number" && Number.isFinite(configuredMaxAge) && configuredMaxAge > 0
+      ? configuredMaxAge
+      : DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.table_max_age_days;
   const dailyLimit =
     org.settings.libera_cred_resumption_daily_limit ?? DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.daily_limit;
 
