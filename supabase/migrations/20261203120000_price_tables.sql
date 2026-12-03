@@ -214,6 +214,7 @@ ALTER TABLE ai_usage_events
   ADD CONSTRAINT ai_usage_events_source_check CHECK (source IN ('playground', 'trainer', 'image_description', 'import_suggestion', 'task_followup_suggestion', 'seller_message_suggestion', 'liberacred_import'));
 
 -- Semente inicial das regras (o dono revisa na tela antes de ligar). Moto Yamaha até 250cc vai para a variante TOP; acima de 250cc sem TOP.
+-- Só entra quando a organização ainda não tem nenhuma regra: rodar o arquivo de novo não recria regras que o dono apagou.
 INSERT INTO public.consorcio_model_rules (organization_id, label, aliases, site_bem, produto, observacao, ativo)
 SELECT v.* FROM (VALUES
   ('cf01d00d-77f9-42bf-afd7-f22819f201c8'::uuid, 'Factor 150 ED', ARRAY['factor 150','factor ed','factor'], 'FACTOR 150 ED - 110% TOP', 'Motocicletas', NULL, true),
@@ -242,4 +243,5 @@ SELECT v.* FROM (VALUES
 ) AS v(organization_id, label, aliases, site_bem, produto, observacao, ativo)
 -- Sem a organização (banco novo ou de teste) a semente é ignorada em vez de falhar na chave estrangeira.
 WHERE EXISTS (SELECT 1 FROM public.organizations o WHERE o.id = v.organization_id)
+  AND NOT EXISTS (SELECT 1 FROM public.consorcio_model_rules r WHERE r.organization_id = v.organization_id)
 ON CONFLICT (organization_id, label) DO NOTHING;
