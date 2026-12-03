@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { checkLiberaCredDraft, parseBrNumber, DEFAULT_PRICE_TABLE_SETTINGS, priceTableSettingsSchema } from "./liberacred.js";
+import { checkLiberaCredDraft, liberaCredDraftUpdateSchema, parseBrNumber, DEFAULT_PRICE_TABLE_SETTINGS, priceTableSettingsSchema } from "./liberacred.js";
 import { toolsConfigSchema } from "../schemas/agent.js";
 
 const fz25 = (o = {}) => ({ modelo: "FZ25 FAZER ABS", valor_base: 29842.2, entrada_pct: 30, valor_entrada: 8952.66, parcelas: { "12": 946.64, "18": 637.23 }, ...o });
@@ -64,3 +64,24 @@ describe("settings e tools", () => {
     expect(t.consult_liberacred).toBe(false);
   });
 });
+
+describe("checkLiberaCredDraft: data de vigência", () => {
+  const row = { modelo: "FZ25", valor_base: 1000, entrada_pct: 30, valor_entrada: 300, parcelas: { "12": 100, "18": 70 } };
+  it("vigência no futuro: alerta (a MarIAna só usa a partir dessa data)", () => {
+    const f = checkLiberaCredDraft({ vigente_em: "2027-12-01", rows: [row] }, null, 15, "2026-12-03");
+    expect(f).toEqual([expect.objectContaining({ id: "vigencia-futura:2027-12-01", level: "alerta" })]);
+  });
+  it("data impossível: erro", () => {
+    const f = checkLiberaCredDraft({ vigente_em: "2026-02-31", rows: [row] }, null, 15, "2026-12-03");
+    expect(f).toEqual([expect.objectContaining({ id: "vigencia-invalida", level: "erro" })]);
+  });
+  it("vigência de hoje ou passada: sem alerta de data", () => {
+    expect(checkLiberaCredDraft({ vigente_em: "2026-12-03", rows: [row] }, null, 15, "2026-12-03")).toEqual([]);
+  });
+  it("schema de atualização recusa data impossível", () => {
+    const base = { programa: "P", conditions_text: "", rows: [row], acknowledged_flags: [] };
+    expect(liberaCredDraftUpdateSchema.safeParse({ ...base, vigente_em: "2026-02-31" }).success).toBe(false);
+    expect(liberaCredDraftUpdateSchema.safeParse({ ...base, vigente_em: "2026-02-28" }).success).toBe(true);
+  });
+});
+

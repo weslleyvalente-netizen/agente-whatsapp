@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { DEFAULT_REDUCED_QUOTA_NOTICE, formatBRL } from "./consorcio.js";
+import { isRealISODate } from "../libera-cred-resumption-helpers.js";
+import { toISODateInTimeZone } from "../date.js";
 
 export const liberaCredRowSchema = z.object({
   modelo: z.string().min(1),
@@ -20,7 +22,7 @@ export type LiberaCredExtraction = z.infer<typeof liberaCredExtractionSchema>;
 
 export const liberaCredDraftUpdateSchema = z.object({
   programa: z.string().min(1),
-  vigente_em: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  vigente_em: z.string().refine(isRealISODate, { message: "Data de vigência inválida." }),
   conditions_text: z.string(),
   rows: z.array(liberaCredRowSchema).min(1),
   acknowledged_flags: z.array(z.string()),
@@ -84,18 +86,31 @@ export function checkLiberaCredDraft(
   draft: { vigente_em: string | null; rows: LiberaCredRow[] },
   previous: { vigente_em: string; rows: LiberaCredRow[] } | null,
   alertPct: number,
+  todayISODate: string = toISODateInTimeZone(new Date()),
 ): LiberaCredFlag[] {
   const flags: LiberaCredFlag[] = [];
 
   if (!draft.vigente_em) {
     flags.push({ id: "sem-vigencia", level: "erro", modelo: null, message: "Não encontrei a data de vigência da tabela" });
-  } else if (previous && draft.vigente_em < previous.vigente_em) {
-    flags.push({
-      id: "vigencia-antiga",
-      level: "alerta",
-      modelo: null,
-      message: `Vigência (${draft.vigente_em}) é mais antiga que a da tabela publicada (${previous.vigente_em})`,
-    });
+  } else if (!isRealISODate(draft.vigente_em)) {
+    flags.push({ id: "vigencia-invalida", level: "erro", modelo: null, message: `Data de vigência inválida (${draft.vigente_em})` });
+  } else {
+    if (draft.vigente_em > todayISODate) {
+      flags.push({
+        id: `vigencia-futura:${draft.vigente_em}`,
+        level: "alerta",
+        modelo: null,
+        message: `Vigência no futuro (${draft.vigente_em}): a MarIAna só usa esta tabela a partir dessa data. Confira se a data está certa.`,
+      });
+    }
+    if (previous && draft.vigente_em < previous.vigente_em) {
+      flags.push({
+        id: "vigencia-antiga",
+        level: "alerta",
+        modelo: null,
+        message: `Vigência (${draft.vigente_em}) é mais antiga que a da tabela publicada (${previous.vigente_em})`,
+      });
+    }
   }
 
   for (const r of draft.rows) {

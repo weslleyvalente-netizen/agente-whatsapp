@@ -2,6 +2,7 @@ import { apiFetch } from "@/lib/api";
 import {
   formatBRL,
   isLiberaCredTableExpired,
+  isRealISODate,
   liberaCredTableValidUntil,
   parseBrNumber,
   priceTableSettingsSchema,
@@ -177,17 +178,21 @@ export const previewConsorcio = (org: string, body: { modelo?: string; produto?:
 export const listLiberaCred = (org: string): Promise<{ tables: LiberaCredTable[]; max_age_days?: number }> => apiFetch(`${base(org)}/liberacred`);
 
 /**
- * Até quando uma tabela vale para a MarIAna: conta só a partir da vigência do documento (publicar não renova).
- * Sem vigência: vencida.
+ * Validade de uma tabela para a MarIAna: conta só a partir da vigência do documento (publicar não renova).
+ * `until` = último dia em que vale; `expiredSince` = primeiro dia em que já não vale. Vigência no futuro = ainda não vale.
  */
 export function liberaCredValidity(
   vigenteEm: string | null,
   maxAgeDays: number,
   todayISO: string,
-): { expired: boolean; until: string | null } {
-  if (!vigenteEm || !/^\d{4}-\d{2}-\d{2}$/.test(vigenteEm)) return { expired: true, until: null };
-  return { expired: isLiberaCredTableExpired(vigenteEm, todayISO, maxAgeDays), until: liberaCredTableValidUntil(vigenteEm, maxAgeDays) };
+): { state: "vale" | "vencida" | "futura" | "invalida"; until: string | null; expiredSince: string | null } {
+  if (!vigenteEm || !isRealISODate(vigenteEm)) return { state: "invalida", until: null, expiredSince: null };
+  const until = liberaCredTableValidUntil(vigenteEm, maxAgeDays);
+  const expiredSince = liberaCredTableValidUntil(until, 1);
+  if (vigenteEm > todayISO) return { state: "futura", until, expiredSince };
+  return { state: isLiberaCredTableExpired(vigenteEm, todayISO, maxAgeDays) ? "vencida" : "vale", until, expiredSince };
 }
+
 export function importLiberaCredPdf(org: string, file: File): Promise<LiberaCredTable> {
   const form = new FormData();
   form.append("file", file);
