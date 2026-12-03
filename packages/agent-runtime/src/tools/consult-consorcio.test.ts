@@ -1,0 +1,121 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { DEFAULT_PRICE_TABLE_SETTINGS, type ColetaCredito, type ConsorcioRule } from "@aula-agente/shared";
+
+const mocks = vi.hoisted(() => ({
+  listConsorcioRules: vi.fn(),
+  getPriceTableSettings: vi.fn(),
+  recordUnmatchedConsorcioQuery: vi.fn(),
+  getAdminClient: vi.fn(() => ({ fake: "db" })),
+  getColetaSnapshot: vi.fn(),
+}));
+vi.mock("@aula-agente/database", () => ({
+  listConsorcioRules: mocks.listConsorcioRules,
+  getPriceTableSettings: mocks.getPriceTableSettings,
+  recordUnmatchedConsorcioQuery: mocks.recordUnmatchedConsorcioQuery,
+  getAdminClient: mocks.getAdminClient,
+}));
+vi.mock("../price-tables/coleta-client.js", () => ({ getColetaSnapshot: mocks.getColetaSnapshot }));
+
+import { resolveConsorcioQuote, createConsultConsorcioTool } from "./consult-consorcio.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = JSON.parse(readFileSync(join(here, "../price-tables/coleta-fixture.json"), "utf8"));
+const rows = fixture.creditos as ColetaCredito[];
+
+const rule: ConsorcioRule = {
+  id: "r1",
+  label: "CG 160 Titan",
+  aliases: ["titan 160"],
+  site_bem: "FZ15 FAZER ABS",
+  produto: "Motocicletas",
+  observacao: "Equivalente da Titan",
+  ativo: true,
+};
+
+const freshSnap = () => ({ coletadoEm: fixture.coletado_em, lastSuccessAt: new Date().toISOString(), rows });
+const db = { fake: "db" } as never;
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  mocks.listConsorcioRules.mockResolvedValue([rule]);
+  mocks.getPriceTableSettings.mockResolvedValue(structuredClone(DEFAULT_PRICE_TABLE_SETTINGS));
+  mocks.recordUnmatchedConsorcioQuery.mockResolvedValue(undefined);
+  mocks.getAdminClient.mockReturnValue({ fake: "db" });
+  mocks.getColetaSnapshot.mockResolvedValue(freshSnap());
+});
+
+describe("resolveConsorcioQuote", () => {
+  it("CG 160 Titan resolve para FZ15 FAZER ABS com 60x 530.73", async () => {
+    const q: any = await resolveConsorcioQuote(db, "org", { modelo: "CG 160 Titan" }, { recordUnmatched: true, snapshot: freshSnap() });
+    expect(q.status).toBe("ok");
+    expect(q.bem).toBe("FZ15 FAZER ABS");
+    expect(q.itens.find((i: any) => i.prazo === 60).parcela).toBe(530.73);
+    expect(q.observacao).toBe("Equivalente da Titan");
+    expect(q.coleta).toMatch(/^coleta de \d\d\/\d\d às \d\d:\d\d$/);
+  });
+
+  it("modelo desconhecido: sem_regra e grava o texto normalizado", async () => {
+    const q = await resolveConsorcioQuote(db, "org", { modelo: "Bros 160" }, { recordUnmatched: true, snapshot: freshSnap() });
+    expect(q.status).toBe("sem_regra");
+    expect(mocks.recordUnmatchedConsorcioQuery).toHaveBeenCalledWith(db, "org", "bros 160");
+  });
+
+  it("no sandbox não grava", async () => {
+    const q = await resolveConsorcioQuote(db, "org", { modelo: "Bros 160" }, { recordUnmatched: false, snapshot: freshSnap() });
+    expect(q.status).toBe("sem_regra");
+    expect(mocks.recordUnmatchedConsorcioQuery).not.toHaveBeenCalled();
+  });
+
+  it("coleta com lastSuccessAt de 40 h atrás: indisponivel", async () => {
+    const old = { ...freshSnap(), lastSuccessAt: new Date(Date.now() - 40 * 3_600_000).toISOString() };
+    const q: any = await resolveConsorcioQuote(db, "org", { modelo: "CG 160 Titan" }, { recordUnmatched: true, snapshot: old });
+    expect(q.status).toBe("indisponivel");
+    expect(q.coleta).toBeDefined();
+  });
+
+  it("snapshot nulo: indisponivel sem coleta", async () => {
+    const q: any = await resolveConsorcioQuote(db, "org", { modelo: "CG 160 Titan" }, { recordUnmatched: true, snapshot: null });
+    expect(q).toEqual({ status: "indisponivel" });
+  });
+
+  it("credito_desejado 38000 sem modelo: ok_multi com 3 opções, a primeira só reduzida", async () => {
+    const q: any = await resolveConsorcioQuote(db, "org", { credito_desejado: 38000 }, { recordUnmatched: true, snapshot: freshSnap() });
+    expect(q.status).toBe("ok_multi");
+    expect(q.opcoes).toHaveLength(3);
+    expect(q.opcoes[0].itens).toEqual([]);
+    expect(q.opcoes[0].parcela_reduzida_ate_contemplacao.itens[0].credito_cheio).toBe(38000);
+  });
+});
+
+describe("consultarConsorcio tool", () => {
+  const exec = (input: object, sandbox = false) =>
+    (createConsultConsorcioTool({ organizationId: "org", sandbox }).execute as any)(input, {});
+
+  it("devolve valores formatados em R$", async () => {
+    const r = await exec({ modelo: "CG 160 Titan" });
+    expect(r.status).toBe("ok");
+    const i60 = r.itens.find((i: any) => i.prazo === 60);
+    expect(i60.parcela_fmt).toBe("R$ 530,73");
+    expect(i60.valor_credito_fmt).toMatch(/^R\$ [\d.]+,\d\d$/);
+    expect(r.menor_parcela.parcela_fmt).toMatch(/^R\$ /);
+  });
+
+  it("sandbox não grava consulta sem regra", async () => {
+    await exec({ modelo: "Bros 160" }, true);
+    expect(mocks.recordUnmatchedConsorcioQuery).not.toHaveBeenCalled();
+    await exec({ modelo: "Bros 160" }, false);
+    expect(mocks.recordUnmatchedConsorcioQuery).toHaveBeenCalledTimes(1);
+  });
+
+  it("nunca lança: erro de banco vira indisponivel", async () => {
+    mocks.listConsorcioRules.mockRejectedValue(new Error("db down"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await exec({ modelo: "CG 160 Titan" });
+    expect(r).toEqual({ status: "indisponivel" });
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+  });
+});

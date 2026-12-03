@@ -14,6 +14,8 @@ import {
   loadDraftImages,
   loadPublishedImages,
 } from "./send-registered-image.js";
+import { createConsultConsorcioTool } from "./consult-consorcio.js";
+import { createConsultLiberaCredTool } from "./consult-liberacred.js";
 import { createUpdateConversationQualificationTool } from "./update-conversation-qualification.js";
 
 interface RegistryParams {
@@ -154,6 +156,15 @@ export function buildToolsForAgent(params: RegistryParams): ToolSet {
     tools.updateQualification = sandbox
       ? createMockUpdateConversationQualificationTool()
       : createUpdateConversationQualificationTool({ contactId, conversationId, organizationId });
+  }
+
+  // Só leitura: igual no sandbox (o sandbox só deixa de gravar consultas sem regra).
+  if (toolsConfig.consult_consorcio) {
+    tools.consultarConsorcio = createConsultConsorcioTool({ organizationId, sandbox });
+  }
+
+  if (toolsConfig.consult_liberacred) {
+    tools.consultarLiberaCred = createConsultLiberaCredTool({ organizationId });
   }
 
   return markLastToolCacheable(tools);

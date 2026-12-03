@@ -1,0 +1,79 @@
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+import { getColetaSnapshot, __resetColetaCacheForTests } from "./coleta-client.js";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const fixture = JSON.parse(readFileSync(join(here, "coleta-fixture.json"), "utf8"));
+const withHistory = {
+  ...fixture,
+  creditos: fixture.creditos.map((c: object) => ({ ...c, historico_lance_livre: [{ x: 1 }] })),
+};
+const status = { state: "idle", last_success_at: "2026-12-02T11:14:00+00:00", coletado_em: fixture.coletado_em };
+
+const json = (body: unknown, init: { status?: number; type?: string } = {}) =>
+  new Response(typeof body === "string" ? body : JSON.stringify(body), {
+    status: init.status ?? 200,
+    headers: { "content-type": init.type ?? "application/json" },
+  });
+
+function router(handlers: { status: () => Response | Promise<Response>; coleta: () => Response | Promise<Response> }) {
+  return vi.fn(async (url: string | URL | Request) => {
+    const u = String(url);
+    if (u.endsWith("/status")) return handlers.status();
+    if (u.endsWith("/ferramentas/coleta.json")) return handlers.coleta();
+    throw new Error("unexpected url " + u);
+  }) as unknown as typeof fetch & ReturnType<typeof vi.fn>;
+}
+
+beforeEach(() => __resetColetaCacheForTests());
+
+describe("getColetaSnapshot", () => {
+  it("caminho feliz: devolve linhas sem histórico e lastSuccessAt do status", async () => {
+    const f = router({ status: () => json(status), coleta: () => json(withHistory) });
+    const snap = await getColetaSnapshot({ fetchImpl: f, now: () => 1_000 });
+    expect(snap).not.toBeNull();
+    expect(snap!.coletadoEm).toBe(fixture.coletado_em);
+    expect(snap!.lastSuccessAt).toBe(status.last_success_at);
+    expect(snap!.rows).toHaveLength(fixture.creditos.length);
+    expect(snap!.rows.every((r) => !("historico_lance_livre" in r))).toBe(true);
+  });
+
+  it("lastSuccessAt cai para coletado_em quando o status não traz last_success_at", async () => {
+    const f = router({ status: () => json({ coletado_em: fixture.coletado_em }), coleta: () => json(fixture) });
+    const snap = await getColetaSnapshot({ fetchImpl: f });
+    expect(snap!.lastSuccessAt).toBe(fixture.coletado_em);
+  });
+
+  it("não rebaixa coleta.json enquanto coletado_em é igual e o cache tem menos de 15 min", async () => {
+    const f = router({ status: () => json(status), coleta: () => json(fixture) });
+    await getColetaSnapshot({ fetchImpl: f, now: () => 0 });
+    await getColetaSnapshot({ fetchImpl: f, now: () => 60_000 });
+    const coletaCalls = f.mock.calls.filter((c) => String(c[0]).endsWith("coleta.json"));
+    expect(coletaCalls).toHaveLength(1);
+    await getColetaSnapshot({ fetchImpl: f, now: () => 16 * 60_000 });
+    expect(f.mock.calls.filter((c) => String(c[0]).endsWith("coleta.json"))).toHaveLength(2);
+  });
+
+  it("/status com 500 depois de um sucesso devolve o cache", async () => {
+    const ok = router({ status: () => json(status), coleta: () => json(fixture) });
+    await getColetaSnapshot({ fetchImpl: ok, now: () => 0 });
+    const bad = router({ status: () => json("erro", { status: 500 }), coleta: () => json(fixture) });
+    const snap = await getColetaSnapshot({ fetchImpl: bad, now: () => 20 * 60_000 });
+    expect(snap).not.toBeNull();
+    expect(snap!.rows.length).toBe(fixture.creditos.length);
+  });
+
+  it("primeira chamada com fetch que rejeita devolve null", async () => {
+    const f = vi.fn(async () => {
+      throw new DOMException("timeout", "TimeoutError");
+    }) as unknown as typeof fetch;
+    expect(await getColetaSnapshot({ fetchImpl: f })).toBeNull();
+  });
+
+  it("coleta.json devolvendo HTML devolve null sem lançar", async () => {
+    const f = router({ status: () => json(status), coleta: () => json("<html>oops</html>", { type: "text/html" }) });
+    expect(await getColetaSnapshot({ fetchImpl: f })).toBeNull();
+  });
+});
