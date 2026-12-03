@@ -95,7 +95,7 @@ export function createConsultLiberaCredTool(params: { organizationId: string }):
       "Se o status for `modelo_nao_encontrado`, confira a lista `modelos_disponiveis` e chame de novo com o nome exato; se o modelo não estiver na lista, NÃO cote e ofereça o consultor. " +
       "Se o status for `indisponivel` (sem tabela publicada ou tabela vencida), NÃO cote: diga que vai confirmar os valores atualizados e ofereça o consultor.",
     inputSchema: z.object({
-      modelo: z.string().optional().describe("Modelo falado pelo cliente, ex.: 'FZ25', 'Factor 150'. Sem modelo, devolve a tabela inteira."),
+      modelo: z.string().optional().describe("Só o nome do modelo falado pelo cliente, sem prazo, valor ou quantidade, ex.: 'FZ25', 'Factor 150'. Sem modelo, devolve a tabela inteira."),
     }),
     execute: async ({ modelo }) => {
       try {

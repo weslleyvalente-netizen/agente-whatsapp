@@ -164,7 +164,7 @@ export function createConsultConsorcioTool(params: { organizationId: string; san
       "Se o cliente pedir um prazo específico, passe `prazo` (meses). Se vier `prazo_solicitado_disponivel: false`, diga que o prazo pedido não está disponível e mostre o prazo mais próximo que veio nos itens. Passe `modelo` para motos (ex.: \"CG 160 Titan\"); para carro ou imóvel passe `produto` e `credito_desejado`. " +
       "Se o status for `sem_regra`, `bem_sem_vagas` ou `indisponivel`, NÃO cote: diga que vai confirmar e ofereça o consultor.",
     inputSchema: z.object({
-      modelo: z.string().optional().describe("Modelo falado pelo cliente, ex.: 'CG 160 Titan', 'Fazer 250'"),
+      modelo: z.string().optional().describe("Só o nome do modelo falado pelo cliente, sem prazo, valor ou quantidade, ex.: 'CG 160 Titan', 'Fazer 250'. O prazo vai em `prazo`."),
       produto: z.enum(["Motocicletas", "Automóveis", "Imóveis", "Motor de popa", "Caminhões"]).optional(),
       prazo: z.number().int().positive().optional().describe("prazo: quando o cliente pedir um prazo específico, em meses (usa o mais próximo disponível)"),
       credito_desejado: z.number().positive().optional().describe("Crédito desejado em reais, para carro ou imóvel sem modelo"),

@@ -40,7 +40,7 @@ export function isRealISODate(s: string): boolean {
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
 
-/** Data a partir da qual a tabela deixa de valer para a MarIAna (vigente_em + maxAgeDays), em AAAA-MM-DD. */
+/** Último dia em que a tabela ainda vale para a MarIAna (vigente_em + maxAgeDays), em AAAA-MM-DD. */
 export function liberaCredTableValidUntil(vigenteEmISO: string, maxAgeDays: number): string {
   const d = new Date(`${vigenteEmISO}T00:00:00Z`);
   d.setUTCDate(d.getUTCDate() + maxAgeDays);

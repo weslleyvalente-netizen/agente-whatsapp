@@ -199,6 +199,8 @@ describe("matchConsorcioRule / normalizeModelText", () => {
     expect(kind("Lander 250")).toBe("l");
     expect(kind("cg 160 fan 2024")).toBe("fan");
     expect(kind("MT")).toEqual(["m3", "m7"]);
+    // Frase inteira com outros números falha do lado seguro (sem cotar errado); a ferramenta pede só o nome do modelo.
+    expect(kind("Lander 250 em 60 meses")).toBeNull();
   });
 
   it("normaliza travessão e acento", () => {
