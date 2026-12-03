@@ -113,9 +113,9 @@ Testes da etapa B (Libera Cred), com a tabela publicada e dentro da validade:
 - com a tabela vencida (ex.: no rascunho, limite baixo): não cota e oferece o consultor.
 - "Libera Cred da Lander 300" (modelo que não está na tabela): não cota pela Lander, confere a lista ou oferece o consultor.
 
-## Etapa A — Consórcio (cada passo só depois de autorização do dono)
+## Etapa A — Consórcio (SUBSTITUÍDA: usar os scripts A0, A1 e A2 de docs/implantacao/pr146; os passos abaixo ficam só como referência do que eles fazem)
 
-### A1. Backup
+### Passo 1 (referência). Backup
 Salvar, no arquivo `backup-prompt-mariana-AAAA-MM-DD.txt` (data do dia), o `system_prompt` atual do agente, o `agent_configs.knowledge.precos_notas` atual, o `tools_config` atual e a FAQ da FZ25 (`id`, `question`, `answer`, `is_active`):
 
 ```sql
@@ -124,10 +124,10 @@ SELECT id, tools_config, system_prompt FROM public.agents WHERE id = '<ID_DO_AGE
 SELECT id, question, answer, is_active FROM public.knowledge_faqs WHERE id = '1d2f760f-5de8-43e2-bcb6-56e366317a95';
 ```
 
-### A2. Troca do texto do consórcio no prompt
+### Passo 2 (referência, feito pelo script A1). Troca do texto do consórcio no prompt
 Nos dois lugares (prompt de produção e `agent_configs.knowledge.precos_notas`), em `# Preços`: sai o bloco que começa na linha `CONSÓRCIO YAMAHA — TABELA VIGENTE` e vai até a linha `Consórcio: usar somente valores da linha correta…`, inclusive. No lugar entra o texto A (seção "Textos novos"). O bloco do Libera Cred **fica como está** nesta etapa.
 
-### A3. FAQ da FZ25
+### Passo 3 (referência, feito pelo script A1). FAQ da FZ25
 A FAQ `1d2f760f-…` manda "usar exclusivamente estes valores" de 30/09 e brigaria com a ferramenta. Desativar (reversível):
 
 ```sql
@@ -136,7 +136,7 @@ WHERE id = '1d2f760f-5de8-43e2-bcb6-56e366317a95'
 RETURNING id, is_active;
 ```
 
-### A4. Ligar só a chave do consórcio
+### Passo 4 (referência, feito pelo script A1). Ligar só a chave do consórcio
 Direto na linha do agente publicado (`public.agents.tools_config`, que é o que a MarIAna lê), nunca pela seção Ferramentas do editor: o editor só mexe no rascunho (`agent_configs.tools_config`) e publicar pelo editor recompila o prompt a partir do rascunho defasado (seção 4).
 
 ```sql
@@ -148,10 +148,10 @@ RETURNING id, tools_config->'consult_consorcio' AS consorcio, tools_config->'con
 
 Vale a partir da próxima mensagem (o agente é lido do banco a cada mensagem; não precisa reiniciar).
 
-### A5. Acompanhar
+### Passo 5. Acompanhar
 As 10 primeiras conversas com cotação de consórcio: valor citado bate com a ferramenta e com o site, coleta citada, ambíguos perguntados antes de cotar, aviso da cota reduzida repassado com os dois créditos, consultor oferecido nos casos sem cotação. Olhar também os modelos pedidos sem regra (tela de Consórcio) para o dono criar as regras que faltam.
 
-### Rollback A (desfaz só o consórcio; o Libera Cred não é tocado)
+### Rollback A (desfaz só o consórcio; o Libera Cred não é tocado). Usar o script A2, que faz os 3 passos abaixo numa transação
 1. Desligar a chave:
    ```sql
    UPDATE public.agents
@@ -160,13 +160,13 @@ As 10 primeiras conversas com cotação de consórcio: valor citado bate com a f
    RETURNING id, tools_config->'consult_consorcio' AS consorcio;
    ```
    Já resolve na próxima mensagem: a ferramenta some. Os passos 2 e 3 devolvem a tabela antiga ao prompt.
-2. Recolocar o bloco `CONSÓRCIO YAMAHA — TABELA VIGENTE…` do backup A1 no lugar do texto A, no prompt e em `precos_notas`.
+2. Recolocar o bloco `CONSÓRCIO YAMAHA — TABELA VIGENTE…` do backup do passo 1 no lugar do texto A, no prompt e em `precos_notas`.
 3. Reativar a FAQ: `UPDATE public.knowledge_faqs SET is_active = true WHERE id = '1d2f760f-5de8-43e2-bcb6-56e366317a95' RETURNING id, is_active;`
 
 ## Etapa B — Libera Cred (só depois de a etapa A estar validada; cada passo com autorização)
 
 ### B0. Pré-requisito
-Na tela, a tabela publicada mostra "Vale para a MarIAna até …" (não "Vencida"). Se estiver vencida, resolver antes pela seção 3 (tabela nova ou limite).
+Na tela, a tabela publicada mostra "Vale para a MarIAna até …" (não "Vencida"). Se estiver vencida, enviar e publicar a tabela de novo (a validade conta do envio).
 
 ### B1. Backup
 Novo arquivo `backup-prompt-mariana-AAAA-MM-DD.txt` com o `system_prompt`, os campos de `agent_configs.knowledge` que contêm as frases da B2 e o `tools_config` atuais (mesmas consultas da A1).
@@ -236,4 +236,4 @@ Use os campos terminados em _fmt para falar valores.
 Status conferidos no código: o consórcio devolve `ok`, `ok_multi`, `ambiguo` (com `modelos_possiveis`), `sem_regra`, `bem_sem_vagas`, `requer_consultor` (com `motivo: "cota_reduzida_sem_credito_confirmado"`, sem valores) e `indisponivel` (com prazo pedido, o `ok` traz `prazo_solicitado_disponivel`). O Libera Cred devolve `ok`, `ambiguo` (com `modelos_possiveis`), `modelo_nao_encontrado` (com `modelos_disponiveis`, só de tabelas dentro da validade) e `indisponivel` (com `motivo: "tabela_vencida"` quando há tabela mas nenhuma vale). O `reajuste` vale `"IPCA"` ou nulo. Na cota reduzida, os itens trazem só `credito_ate_contemplacao(_fmt)` e `credito_cheio(_fmt)` (não há campo genérico `valor_credito`), e o aviso fica em `parcela_reduzida_ate_contemplacao.aviso`.
 
 ## Rollback total
-Fazer o Rollback B e depois o Rollback A (ou só um deles). A migração fica no banco: as tabelas novas não afetam o resto e não há nada a desfazer nela. Conversas em andamento não quebram, porque o histórico enviado à IA tem só o texto das mensagens, sem as chamadas de ferramenta.
+Fazer o Rollback B e depois o Rollback A (ou só um deles); para a etapa A, usar o `A2-reverter-consorcio.sql`. Para voltar também o código e a migração, seguir a tabela de rollback de `docs/implantacao/pr146/ROTEIRO-implantacao-pr146.md` (A2 antes do revert do merge; `3-reverter` só depois do revert). Conversas em andamento não quebram, porque o histórico enviado à IA tem só o texto das mensagens, sem as chamadas de ferramenta.

@@ -9,7 +9,10 @@ select * from (values
                                  and to_regclass('public.liberacred_rows') is null, ''),
  ('funcoes_ainda_nao_existem',   not exists(select 1 from pg_proc where pronamespace = 'public'::regnamespace
                                    and proname in ('record_consorcio_unmatched','create_liberacred_draft','replace_liberacred_draft','publish_liberacred_table')), ''),
- ('bucket_ainda_nao_existe',     not exists(select 1 from storage.buckets where id = 'price-table-pdfs'), ''),
+ ('bucket_ausente_ou_igual',     not exists(select 1 from storage.buckets where id = 'price-table-pdfs')
+                                 or exists(select 1 from storage.buckets where id = 'price-table-pdfs' and not public and file_size_limit = 20971520
+                                           and allowed_mime_types = array['application/pdf']),
+                                 'pode existir se sobrou de uma reversão anterior (privado, 20 MB, só PDF)'),
  ('constraint_atual_existe',     exists(select 1 from pg_constraint where conname = 'ai_usage_events_source_check'), ''),
  ('nenhuma_origem_fora_da_lista', not exists(select 1 from public.ai_usage_events where source not in
                                    ('playground','trainer','image_description','import_suggestion','task_followup_suggestion','seller_message_suggestion','liberacred_import')),

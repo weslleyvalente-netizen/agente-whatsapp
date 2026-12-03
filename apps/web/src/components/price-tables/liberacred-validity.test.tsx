@@ -13,8 +13,14 @@ describe("ValidityNote", () => {
     const out = renderToStaticMarkup(<ValidityNote vigenteEm="2026-09-23" createdAt="2026-12-03T14:00:00Z" maxAgeDays={30} today="2026-12-03" />);
     expect(out).toContain("Vale para a MarIAna até 02/01/2027 (30 dias contados do envio da tabela)");
   });
-  it("vigência no futuro: ainda não vale", () => {
+  it("vigência no futuro dentro da validade: ainda não vale e diz até quando vai valer", () => {
+    const out = renderToStaticMarkup(<ValidityNote vigenteEm="2026-12-20" createdAt="2026-12-03T14:00:00Z" maxAgeDays={30} today="2026-12-03" />);
+    expect(out).toContain("Ainda não vale: a vigência começa em 20/12/2026");
+    expect(out).toContain("depois, vale até 02/01/2027");
+  });
+  it("vigência que começa depois do fim da validade: avisa que a tabela não vai valer", () => {
     const out = renderToStaticMarkup(<ValidityNote vigenteEm="2027-12-01" createdAt="2026-12-03T14:00:00Z" maxAgeDays={30} today="2026-12-03" />);
-    expect(out).toContain("Ainda não vale: a vigência começa em 01/12/2027");
+    expect(out).toContain("Esta tabela não vai valer: a vigência começa em 01/12/2027");
+    expect(out).toContain("termina em 02/01/2027");
   });
 });

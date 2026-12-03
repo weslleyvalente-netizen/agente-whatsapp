@@ -49,6 +49,7 @@ Se o campo reajuste for IPCA, avise o cliente do reajuste.
 Use os campos terminados em _fmt para falar valores.$texto_a$;
   v_sp text;
   v_notas text;
+  v_n int;
 BEGIN
   -- Pré-condições
   IF to_regclass('public.consorcio_model_rules') IS NULL THEN
@@ -63,8 +64,14 @@ BEGIN
   IF v_sp IS NULL OR ((length(v_sp) - length(replace(v_sp, c_antigo, ''))) / length(c_antigo)) <> 1 THEN
     RAISE EXCEPTION 'Bloco antigo do consórcio não aparece exatamente 1 vez no prompt publicado (o prompt mudou): nada foi alterado';
   END IF;
-  IF v_notas IS NULL OR ((length(v_notas) - length(replace(v_notas, c_antigo, ''))) / length(c_antigo)) <> 1 THEN
-    RAISE EXCEPTION 'Bloco antigo do consórcio não aparece exatamente 1 vez em precos_notas: nada foi alterado';
+  -- Rascunho: com o bloco antigo, ou já preparado pelo P1 (texto A 1 vez e nenhum bloco antigo) para o teste no Playground.
+  IF v_notas IS NOT NULL AND ((length(v_notas) - length(replace(v_notas, c_antigo, ''))) / length(c_antigo)) = 1 THEN
+    v_notas := replace(v_notas, c_antigo, c_novo);
+  ELSIF v_notas IS NULL OR ((length(v_notas) - length(replace(v_notas, c_novo, ''))) / length(c_novo)) <> 1 OR strpos(v_notas, 'CONSÓRCIO YAMAHA — TABELA VIGENTE') > 0 THEN
+    RAISE EXCEPTION 'precos_notas não tem o bloco antigo nem o texto A exatamente 1 vez: nada foi alterado';
+  END IF;
+  IF strpos(v_sp, 'LIBERACRED — TABELA OFICIAL') = 0 THEN
+    RAISE EXCEPTION 'Bloco do Libera Cred não está no prompt publicado: estado inesperado, nada foi alterado';
   END IF;
   IF (SELECT coalesce(tools_config->>'consult_consorcio', 'false') = 'true' FROM public.agents WHERE id = c_agente) THEN
     RAISE EXCEPTION 'consult_consorcio já está ligada no agente publicado: estado inesperado, nada foi alterado';
@@ -79,10 +86,14 @@ BEGIN
       tools_config = coalesce(tools_config, '{}'::jsonb) || '{"consult_consorcio": true}'::jsonb
   WHERE id = c_agente;
   UPDATE public.agent_configs
-  SET knowledge = jsonb_set(knowledge, '{precos_notas}', to_jsonb(replace(v_notas, c_antigo, c_novo))),
+  SET knowledge = jsonb_set(knowledge, '{precos_notas}', to_jsonb(v_notas)),
       tools_config = coalesce(tools_config, '{}'::jsonb) || '{"consult_consorcio": true}'::jsonb
   WHERE agent_id = c_agente;
   UPDATE public.knowledge_faqs SET is_active = false WHERE id = c_faq;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'FAQ da FZ25 não foi desativada (% linhas): desfeito', v_n;
+  END IF;
 
   -- Pós-condições (ainda dentro da transação)
   SELECT system_prompt INTO v_sp FROM public.agents WHERE id = c_agente;

@@ -108,7 +108,7 @@ export default async function priceTablesRoutes(app:FastifyInstance){
  }
  const tableId=(req:FastifyRequest<{Params:Params}>)=>uuid.safeParse(req.params.tableId).success?req.params.tableId!:null;
 
- // Limite de validade (dias contados da vigência do documento) que a MarIAna usa; a tela mostra até quando cada tabela vale.
+ // Limite de validade (dias contados do envio da tabela ao CRM) que a MarIAna usa; a tela mostra até quando cada tabela vale.
  async function liberaCredMaxAgeDays(org:string){
   try{const v=(await getOrganizationById(db(),org))?.settings?.libera_cred_table_max_age_days;if(typeof v==='number'&&Number.isFinite(v)&&v>0)return v;}catch{/* usa o padrão */}
   return DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.table_max_age_days;

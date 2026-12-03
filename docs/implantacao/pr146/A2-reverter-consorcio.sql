@@ -48,6 +48,7 @@ Se o campo reajuste for IPCA, avise o cliente do reajuste.
 Use os campos terminados em _fmt para falar valores.$texto_a$;
   v_sp text;
   v_notas text;
+  v_n int;
 BEGIN
   SELECT system_prompt INTO v_sp FROM public.agents WHERE id = c_agente FOR UPDATE;
   SELECT knowledge->>'precos_notas' INTO v_notas FROM public.agent_configs WHERE agent_id = c_agente FOR UPDATE;
@@ -67,10 +68,18 @@ BEGIN
       tools_config = coalesce(tools_config, '{}'::jsonb) || '{"consult_consorcio": false}'::jsonb
   WHERE agent_id = c_agente;
   UPDATE public.knowledge_faqs SET is_active = true WHERE id = c_faq;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  IF v_n <> 1 THEN
+    RAISE EXCEPTION 'FAQ da FZ25 não foi reativada (% linhas; foi apagada?): desfeito. Desligue só a chave (passo de emergência do roteiro).', v_n;
+  END IF;
 
   SELECT system_prompt INTO v_sp FROM public.agents WHERE id = c_agente;
+  SELECT knowledge->>'precos_notas' INTO v_notas FROM public.agent_configs WHERE agent_id = c_agente;
   IF ((length(v_sp) - length(replace(v_sp, c_antigo, ''))) / length(c_antigo)) <> 1 OR strpos(v_sp, 'CONSÓRCIO — USO DA FERRAMENTA') > 0 THEN
     RAISE EXCEPTION 'Conferência falhou no prompt publicado: desfeito';
+  END IF;
+  IF ((length(v_notas) - length(replace(v_notas, c_antigo, ''))) / length(c_antigo)) <> 1 OR strpos(v_notas, 'CONSÓRCIO — USO DA FERRAMENTA') > 0 THEN
+    RAISE EXCEPTION 'Conferência falhou em precos_notas: desfeito';
   END IF;
   RAISE NOTICE 'Etapa A revertida: bloco antigo de volta, FAQ da FZ25 ativa, consult_consorcio desligada.';
 END

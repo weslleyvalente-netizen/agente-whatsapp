@@ -17,7 +17,18 @@ export function ValidityNote({
   const warn = "text-amber-700 dark:text-amber-400";
   if (v.state === "invalida") return <p className={warn}>⚠ Sem data de vigência válida: a MarIAna não cota por esta tabela.</p>;
   if (v.state === "futura") {
-    return <p className={warn}>⚠ Ainda não vale: a vigência começa em {formatDateBR(vigenteEm)}. Até lá a MarIAna não cota por esta tabela. Confira se a data está certa.</p>;
+    if (v.until && vigenteEm && vigenteEm > v.until) {
+      return (
+        <p className={warn}>
+          ⚠ Esta tabela não vai valer: a vigência começa em {formatDateBR(vigenteEm)}, mas a validade ({maxAgeDays} dias contados do envio) termina em {formatDateBR(v.until)}. Confira a data ou envie a tabela de novo mais perto da vigência.
+        </p>
+      );
+    }
+    return (
+      <p className={warn}>
+        ⚠ Ainda não vale: a vigência começa em {formatDateBR(vigenteEm)}. Até lá a MarIAna não cota por esta tabela; depois, vale até {formatDateBR(v.until)}. Confira se a data está certa.
+      </p>
+    );
   }
   if (v.state === "vencida") {
     return (

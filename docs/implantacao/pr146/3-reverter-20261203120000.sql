@@ -7,6 +7,23 @@
 BEGIN;
 SET LOCAL lock_timeout = '5s';
 
+-- Trava: recusa se alguma chave estiver ligada ou se o texto A (etapa A) ainda estiver no prompt publicado ou no rascunho.
+-- Nesses casos, rodar antes o A2-reverter-consorcio.sql (ou o P2, se só o ensaio do Playground estiver no rascunho).
+DO $trava$
+BEGIN
+  IF EXISTS (SELECT 1 FROM public.agents WHERE id = '3ada5b0a-10b6-45fd-a210-aa42f746cc93'
+             AND (coalesce(tools_config->>'consult_consorcio', 'false') = 'true' OR coalesce(tools_config->>'consult_liberacred', 'false') = 'true'
+                  OR strpos(system_prompt, 'CONSÓRCIO — USO DA FERRAMENTA') > 0)) THEN
+    RAISE EXCEPTION 'Etapa A no ar ou chave ligada no agente publicado: rode o A2 antes. Nada foi alterado';
+  END IF;
+  IF EXISTS (SELECT 1 FROM public.agent_configs WHERE agent_id = '3ada5b0a-10b6-45fd-a210-aa42f746cc93'
+             AND (coalesce(tools_config->>'consult_consorcio', 'false') = 'true' OR coalesce(tools_config->>'consult_liberacred', 'false') = 'true'
+                  OR strpos(knowledge->>'precos_notas', 'CONSÓRCIO — USO DA FERRAMENTA') > 0)) THEN
+    RAISE EXCEPTION 'Chave ou texto A no rascunho: rode o P2 (ou o A2) antes. Nada foi alterado';
+  END IF;
+END
+$trava$;
+
 DROP FUNCTION IF EXISTS public.record_consorcio_unmatched(uuid, text);
 DROP FUNCTION IF EXISTS public.publish_liberacred_table(uuid, uuid, uuid);
 DROP FUNCTION IF EXISTS public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid);

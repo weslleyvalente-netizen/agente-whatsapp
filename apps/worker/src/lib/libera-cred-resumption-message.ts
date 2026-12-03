@@ -33,8 +33,8 @@ const suggestionSchema = z.object({
 });
 
 /**
- * Validade de uma tabela publicada: conta SÓ a partir da vigência do documento (vigente_em). Publicar no CRM não
- * renova a validade de uma tabela antiga. Sem vigente_em, é desatualizada.
+ * Validade de uma tabela publicada: conta do dia em que ela foi enviada ao CRM (created_at); publicar não renova.
+ * Sem vigente_em válida, ou com vigência no futuro, é desatualizada. Mesma regra da ferramenta e da tela.
  */
 function isPublishedTableOutdated(t: LiberaCredTable, todayISODate: string, maxAgeDays: number): boolean {
   return isLiberaCredTableExpired(t, todayISODate, maxAgeDays);
