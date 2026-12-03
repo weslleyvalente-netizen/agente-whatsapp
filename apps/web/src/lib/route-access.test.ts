@@ -13,7 +13,7 @@ describe("isManagerRole", () => {
 });
 
 describe("isManagerOnlyPath", () => {
-  it.each(["/agents", "/agents/new", "/agents/abc/knowledge", "/instances", "/instances/x", "/costs", "/team", "/settings", "/calls"])("%s é restrita", (p) => {
+  it.each(["/agents", "/agents/new", "/agents/abc/knowledge", "/instances", "/instances/x", "/costs", "/team", "/settings", "/calls", "/tabelas-de-preco"])("%s é restrita", (p) => {
     expect(isManagerOnlyPath(p)).toBe(true);
   });
   it.each(["/", "/inbox", "/inbox/123", "/opportunities", "/tasks", "/catalog", "/notificacoes", "/financiamento", "/agentsx", "/teams"])("%s é livre", (p) => {

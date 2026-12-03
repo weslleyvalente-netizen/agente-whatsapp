@@ -3,7 +3,7 @@ export const MANAGER_ROLES = ["owner", "admin"] as const;
 export const SELLER_HOME = "/opportunities";
 
 /** Telas que o vendedor (papel `agent`) não pode abrir. */
-export const MANAGER_ONLY_PREFIXES = ["/agents", "/instances", "/costs", "/team", "/settings", "/calls"] as const;
+export const MANAGER_ONLY_PREFIXES = ["/agents", "/instances", "/costs", "/team", "/settings", "/calls", "/tabelas-de-preco"] as const;
 
 export const isManagerRole = (role: string | null | undefined): boolean => role === "owner" || role === "admin";
 

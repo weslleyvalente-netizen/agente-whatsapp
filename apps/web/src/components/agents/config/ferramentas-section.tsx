@@ -9,7 +9,7 @@ import type { AgentConfigDraft, ToolsConfig, FollowupAutomaticoConfig } from "@a
 import { DEFAULT_FOLLOWUP_AUTOMATICO } from "@aula-agente/shared";
 
 interface ToolRow {
-  key: "search_knowledge" | "search_faq" | "send_catalog_photo" | "send_registered_image" | "create_task" | "update_qualification" | "request_human";
+  key: "search_knowledge" | "search_faq" | "send_catalog_photo" | "send_registered_image" | "create_task" | "update_qualification" | "request_human" | "consult_consorcio" | "consult_liberacred";
   title: string;
   description: string;
 }
@@ -22,6 +22,8 @@ const TOOL_ROWS: ToolRow[] = [
   { key: "create_task", title: "Criar tarefas de follow-up", description: "Permite ao agente criar tarefas de acompanhamento comercial em Tarefas" },
   { key: "update_qualification", title: "Atualizar dados de qualificação", description: "Permite ao agente registrar automaticamente produto de interesse, valores, CPF e outros dados comerciais durante a conversa" },
   { key: "request_human", title: "Acionar consultor humano (handoff explícito)", description: "Permite ao agente assumir a conversa para um humano de forma explícita e mensurável, em vez de só criar uma tarefa — use nas regras de \"Transferência para humano\"" },
+  { key: "consult_consorcio", title: "Consultar consórcio (site de grupos)", description: "Permite ao agente consultar créditos e parcelas de consórcio coletados do site de grupos, conforme as regras de modelo em Tabelas de preço" },
+  { key: "consult_liberacred", title: "Consultar Libera Cred (tabela publicada)", description: "Permite ao agente consultar a tabela Libera Cred vigente, publicada em Tabelas de preço" },
 ];
 
 interface FerramentasSectionProps {
