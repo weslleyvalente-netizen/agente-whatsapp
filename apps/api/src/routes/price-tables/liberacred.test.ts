@@ -24,7 +24,7 @@ const base=`/organizations/${org}/price-tables/liberacred`;
 const row=(over:any={})=>({modelo:'FZ25',valor_base:1000,entrada_pct:30,valor_entrada:300,parcelas:{'12':100,'18':70},...over});
 const draft=(over:any={})=>({id:tid,programa:'Libera Cred 12x/18x',status:'draft',vigente_em:'2026-01-08',conditions_text:'x',source_pdf_path:null,extraction_flags:[],acknowledged_flags:[],rows:[row()],...over});
 async function call(method:any,path:string,payload?:any,headers?:any){const app=Fastify();await app.register(routes);try{return await app.inject({method,url:base+path,...(payload!==undefined?{payload}:{}),...(headers?{headers}:{})});}finally{await app.close();}}
-function multipart(type:string,content:string|Buffer,filename='t.pdf'){const b='XBOUNDARY';const body=Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="file"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n`),Buffer.from(content),Buffer.from(`\r\n--${b}--\r\n`)]);return {payload:body,headers:{'content-type':`multipart/form-data; boundary=${b}`}};}
+function multipart(type:string,content:string|Buffer,filename='t.pdf',field='file'){const b='XBOUNDARY';const body=Buffer.concat([Buffer.from(`--${b}\r\nContent-Disposition: form-data; name="${field}"; filename="${filename}"\r\nContent-Type: ${type}\r\n\r\n`),Buffer.from(content),Buffer.from(`\r\n--${b}--\r\n`)]);return {payload:body,headers:{'content-type':`multipart/form-data; boundary=${b}`}};}
 async function upload(type:string,content:string|Buffer){const m=multipart(type,content);return call('POST','/import',m.payload,m.headers);}
 const upd=(over:any={})=>({programa:'Libera Cred 12x/18x',vigente_em:'2026-01-08',conditions_text:'x',rows:[row()],acknowledged_flags:[],...over});
 
@@ -36,6 +36,7 @@ describe('liberacred rotas',()=>{
  it('GET lista',async()=>{const r=await call('GET','');expect(r.statusCode).toBe(200);expect(r.json().tables).toHaveLength(1);});
  it('upload de text/plain → 400',async()=>{const r=await upload('text/plain','oi');expect(r.statusCode).toBe(400);expect(r.json().error).toBe('Envie um arquivo PDF');expect(st.upload).not.toHaveBeenCalled();});
  it('upload acima de 20 MB → 413',async()=>{const r=await upload('application/pdf',Buffer.concat([Buffer.from('%PDF-1.4'),Buffer.alloc(21*1024*1024)]));expect(r.statusCode).toBe(413);expect(r.json().error).toBe('Arquivo maior que 20 MB');expect(st.upload).not.toHaveBeenCalled();});
+ it('campo com outro nome → 400',async()=>{const m=multipart('application/pdf','%PDF-1.4 x','t.pdf','outro');const r=await call('POST','/import',m.payload,m.headers);expect(r.statusCode).toBe(400);expect(r.json().error).toBe('Envie um arquivo PDF');});
  it('upload com bytes que não são PDF → 400',async()=>{expect((await upload('application/pdf','oi')).statusCode).toBe(400);});
  it('upload de PDF → 201 com flags e caminho',async()=>{
   st.extract.mockResolvedValue({extraction:{programa:'P',vigente_em:null,conditions_text:'r',rows:[row()]},flags:[{id:'sem-vigencia',level:'erro',modelo:null,message:'m'}]});

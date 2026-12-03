@@ -14,6 +14,16 @@ Regras:
 - programa: "Libera Cred" seguido dos prazos encontrados (ex.: "Libera Cred 12x/18x").
 - Não invente valores; se um campo não existir na linha, use null.`;
 
+export function normalizeVigencia(v: string | null | undefined): string | null {
+  if (!v) return null;
+  const t = v.trim();
+  const br = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec(t);
+  const iso = br ? `${br[3]}-${br[2]}-${br[1]}` : t;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iso)) return null;
+  const d = new Date(`${iso}T00:00:00Z`);
+  return Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== iso ? null : iso;
+}
+
 export async function extractLiberaCredFromPdf(params: {
   pdf: Buffer;
   organizationId: string;
@@ -29,24 +39,39 @@ export async function extractLiberaCredFromPdf(params: {
 
   const apiKey = await resolveApiKey(params.organizationId, agent.provider);
   const model = createModel(agent.provider, agent.model, apiKey);
-  const result = await (generate as any)({
-    model,
-    schema: liberaCredExtractionSchema,
-    messages: [{ role: "user", content: [{ type: "text", text: INSTRUCTIONS }, { type: "file", data: params.pdf, mediaType: "application/pdf" }] }],
-  });
-  const extraction = liberaCredExtractionSchema.parse(result.object);
-
-  const usage = extractTokenUsage(result.usage);
-  await recordAiUsageEvent(db, {
-    organizationId: params.organizationId,
-    agentId: agent.id,
-    source: "liberacred_import",
-    model: agent.model,
-    inputTokens: usage.inputTokens,
-    outputTokens: usage.outputTokens,
-    cacheReadTokens: usage.cacheReadTokens,
-    cacheWriteTokens: usage.cacheWriteTokens,
-  }).catch((err: unknown) => console.error("[liberacred-import] failed to record ai_usage_event", err));
+  const record = (u: unknown) => {
+    const usage = extractTokenUsage(u as any);
+    return recordAiUsageEvent(db, {
+      organizationId: params.organizationId,
+      agentId: agent.id,
+      source: "liberacred_import",
+      model: agent.model,
+      inputTokens: usage.inputTokens,
+      outputTokens: usage.outputTokens,
+      cacheReadTokens: usage.cacheReadTokens,
+      cacheWriteTokens: usage.cacheWriteTokens,
+    }).catch((err: unknown) => console.error("[liberacred-import] failed to record ai_usage_event", err));
+  };
+  let result: any;
+  try {
+    result = await (generate as any)({
+      model,
+      schema: liberaCredExtractionSchema,
+      abortSignal: AbortSignal.timeout(120_000),
+      messages: [{ role: "user", content: [{ type: "text", text: INSTRUCTIONS }, { type: "file", data: params.pdf, mediaType: "application/pdf" }] }],
+    });
+  } catch (err) {
+    const failedUsage = (err as { usage?: unknown } | null)?.usage;
+    if (failedUsage) await record(failedUsage);
+    throw err;
+  }
+  await record(result.usage);
+  const parsed = liberaCredExtractionSchema.parse(result.object);
+  const extraction: LiberaCredExtraction = {
+    ...parsed,
+    programa: parsed.programa.trim().slice(0, 120) || "Libera Cred",
+    vigente_em: normalizeVigencia(parsed.vigente_em),
+  };
 
   const [published, settings] = await Promise.all([getPublishedLiberaCredTables(db, params.organizationId), getPriceTableSettings(db, params.organizationId)]);
   const previous = published.find((t) => t.programa === extraction.programa && t.vigente_em) ?? null;

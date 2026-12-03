@@ -25,10 +25,12 @@ export default async function priceTablesRoutes(app:FastifyInstance){
   if(!uuid.safeParse(org).success||!req.user.memberships.some(m=>m.organization_id===org&&isManager(m.role)))return reply.code(403).send({error:'Acesso restrito.'});
  });
  // Never log request bodies from this plugin.
- app.setErrorHandler((error,_req,reply)=>{
+ app.setErrorHandler((error,req,reply)=>{
   const status=(error as {statusCode?:number}).statusCode;
   if(typeof status==='number'&&status>=400&&status<500){
-   return reply.code(status).send({error:status===413?'Arquivo maior que 20 MB':'Envie um arquivo PDF'});
+   const onImport=(req.routeOptions?.url??'').endsWith('/liberacred/import');
+   const msg=status===413?'Arquivo maior que 20 MB':(status===406||status===415||onImport)?'Envie um arquivo PDF':'Requisição inválida';
+   return reply.code(status).send({error:msg});
   }
   return reply.code(503).send({error:'Serviço indisponível. Tente novamente em instantes.'});
  });
@@ -100,7 +102,7 @@ export default async function priceTablesRoutes(app:FastifyInstance){
  app.post<{Params:Params}>(lc+'/import',async(req,reply)=>{
   const org=req.params.organizationId;
   const file=await req.file();
-  if(!file||file.mimetype!=='application/pdf'){file?.file.resume();return reply.code(400).send({error:'Envie um arquivo PDF'});}
+  if(!file||file.fieldname!=='file'||file.mimetype!=='application/pdf'){file?.file.resume();return reply.code(400).send({error:'Envie um arquivo PDF'});}
   const pdf=await file.toBuffer();
   if(pdf.subarray(0,4).toString('latin1')!=='%PDF')return reply.code(400).send({error:'Envie um arquivo PDF'});
   const path=`${org}/${randomUUID()}.pdf`;

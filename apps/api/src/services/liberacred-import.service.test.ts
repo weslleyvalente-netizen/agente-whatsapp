@@ -68,4 +68,22 @@ describe("extractLiberaCredFromPdf", () => {
     st.agents = [{ id: "a0", provider: "openai", model: "g", is_active: true, created_at: "x" }];
     await expect(extractLiberaCredFromPdf({ pdf, organizationId: "o", generate: vi.fn() as any })).rejects.toThrow("Nenhum agente Anthropic ativo para ler o PDF");
   });
+  it("normaliza a vigência", async () => {
+    const run = async (v: string | null) => (await extractLiberaCredFromPdf({ pdf, organizationId: "o", generate: vi.fn(async () => ({ object: { ...extraction(), vigente_em: v }, usage: {} })) as any }));
+    expect((await run("08/01/2026")).extraction.vigente_em).toBe("2026-01-08");
+    expect((await run("2026-02-30")).extraction.vigente_em).toBeNull();
+    const r = await run("8 de janeiro de 2026");
+    expect(r.extraction.vigente_em).toBeNull();
+    expect(r.flags.map((f) => f.id)).toContain("sem-vigencia");
+  });
+  it("programa vazio vira Libera Cred", async () => {
+    const r = await extractLiberaCredFromPdf({ pdf, organizationId: "o", generate: vi.fn(async () => ({ object: { ...extraction(), programa: "  " }, usage: {} })) as any });
+    expect(r.extraction.programa).toBe("Libera Cred");
+  });
+  it("registra o custo quando a geração falha com usage e repassa o erro; usa timeout", async () => {
+    const generate = vi.fn(async () => { throw Object.assign(new Error("no object"), { usage: { inputTokens: 1 } }); }) as any;
+    await expect(extractLiberaCredFromPdf({ pdf, organizationId: "o", generate })).rejects.toThrow("no object");
+    expect(st.record).toHaveBeenCalledTimes(1);
+    expect(generate.mock.calls[0][0].abortSignal).toBeInstanceOf(AbortSignal);
+  });
 });
