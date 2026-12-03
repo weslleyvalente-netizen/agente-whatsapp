@@ -1,7 +1,14 @@
 import { tool, type Tool } from "ai";
 import { z } from "zod";
-import { getAdminClient, getPublishedLiberaCredTables } from "@aula-agente/database";
-import { formatBRL, normalizeModelText, type LiberaCredRow } from "@aula-agente/shared";
+import { getAdminClient, getOrganizationById, getPublishedLiberaCredTables } from "@aula-agente/database";
+import {
+  DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG,
+  formatBRL,
+  isLiberaCredTableExpired,
+  normalizeModelText,
+  toISODateInTimeZone,
+  type LiberaCredRow,
+} from "@aula-agente/shared";
 
 function tokens(s: string): Set<string> {
   return new Set(normalizeModelText(s).split(" ").filter(Boolean));
@@ -19,17 +26,33 @@ function isSubset(a: Set<string>, b: Set<string>): boolean {
   return true;
 }
 
-interface ModelQuery {
-  plain: Set<string>;
-  joined: Set<string>;
-}
-
-// Casa se as palavras de um lado estão todas no outro, na forma normal ou com letra e número juntos.
-// Não usa os apelidos das regras do consórcio: lá "Titan" aponta para a FZ15, e o Libera Cred é só Yamaha.
-function matchesModel(rowModelo: string, q: ModelQuery): boolean {
-  const plain = tokens(rowModelo);
-  const joined = joinedTokens(rowModelo);
-  return isSubset(q.plain, plain) || isSubset(plain, q.plain) || isSubset(q.joined, joined) || isSubset(joined, q.joined);
+/**
+ * Modelos da tabela que correspondem ao que o cliente falou. Primeiro compara as palavras como vieram; se nada casar,
+ * compara com letra e número juntos ("MT-03" = "mt03"). Em cada forma:
+ * - "citados": todas as palavras do modelo da tabela estão na fala; fica só o mais longo (o mais específico);
+ * - "mais específicos que a fala": todas as palavras da fala estão no modelo da tabela ("Factor 150" → "Factor 150" e "Factor 150 DX").
+ * Mais de um modelo distinto = ambíguo: a MarIAna confirma com o cliente antes de apresentar valores.
+ */
+export function matchLiberaCredModelos(modelos: string[], fala: string): string[] {
+  for (const toSet of [tokens, joinedTokens]) {
+    const q = toSet(fala);
+    let best = 0;
+    let cited: string[] = [];
+    const specific: string[] = [];
+    for (const m of modelos) {
+      const row = toSet(m);
+      if (isSubset(row, q)) {
+        if (row.size > best) {
+          best = row.size;
+          cited = [m];
+        } else if (row.size === best) cited.push(m);
+      }
+      if (isSubset(q, row)) specific.push(m);
+    }
+    const found = [...new Set([...cited, ...specific])];
+    if (found.length > 0) return found;
+  }
+  return [];
 }
 
 const fmt = (n: number | null) => (n == null ? null : formatBRL(n));
@@ -48,13 +71,25 @@ function formatVigencia(iso: string | null): string {
   return m ? `tabela de ${m[3]}/${m[2]}/${m[1]}` : "tabela sem data de vigência";
 }
 
+async function maxAgeDays(orgId: string): Promise<number> {
+  try {
+    const org = await getOrganizationById(getAdminClient(), orgId);
+    const v = org?.settings?.libera_cred_table_max_age_days;
+    if (typeof v === "number" && Number.isFinite(v) && v > 0) return v;
+  } catch (err) {
+    console.error("[consultarLiberaCred] falha ao ler o limite de validade, usando o padrão:", err instanceof Error ? err.message : "erro");
+  }
+  return DEFAULT_LIBERA_CRED_RESUMPTION_CONFIG.table_max_age_days;
+}
+
 export function createConsultLiberaCredTool(params: { organizationId: string }): Tool {
   return tool({
     description:
       "Consulta a tabela oficial vigente do Libera Cred (entrada e parcelas por modelo). Use SEMPRE que o cliente perguntar valor de entrada ou parcela do Libera Cred. " +
-      "Nunca informe valor do Libera Cred que não tenha vindo deste retorno; cite a `tabela` (data) e use os campos terminados em _fmt. " +
-      "Respeite as `condicoes` do programa. Se o status for `modelo_nao_encontrado`, confira a lista `modelos_disponiveis` e chame de novo com o nome exato; " +
-      "se o modelo não estiver na lista, NÃO cote e ofereça o consultor. Se o status for `indisponivel`, NÃO cote: diga que vai confirmar e ofereça o consultor.",
+      "Nunca informe valor do Libera Cred que não tenha vindo deste retorno, nem de tabela antiga, do histórico da conversa ou de memória; cite a `tabela` (data) e use os campos terminados em _fmt. " +
+      "Respeite as `condicoes` do programa. Se o status for `ambiguo`, NÃO apresente valores: pergunte ao cliente qual destes modelos ele quer (`modelos_possiveis`) e consulte de novo com o nome escolhido. " +
+      "Se o status for `modelo_nao_encontrado`, confira a lista `modelos_disponiveis` e chame de novo com o nome exato; se o modelo não estiver na lista, NÃO cote e ofereça o consultor. " +
+      "Se o status for `indisponivel` (sem tabela publicada ou tabela vencida), NÃO cote: diga que vai confirmar os valores atualizados e ofereça o consultor.",
     inputSchema: z.object({
       modelo: z.string().optional().describe("Modelo falado pelo cliente, ex.: 'FZ25', 'Factor 150'. Sem modelo, devolve a tabela inteira."),
     }),
@@ -62,20 +97,36 @@ export function createConsultLiberaCredTool(params: { organizationId: string }):
       try {
         const tables = await getPublishedLiberaCredTables(getAdminClient(), params.organizationId);
         if (tables.length === 0) return { status: "indisponivel" };
-        const query = modelo?.trim() ? { plain: tokens(modelo), joined: joinedTokens(modelo) } : null;
-        const programas = tables
+        const limit = await maxAgeDays(params.organizationId);
+        const today = toISODateInTimeZone(new Date());
+        // Só tabelas dentro da validade contada pela vigência do documento; publicar não renova a validade.
+        const valid = tables.filter((t) => !isLiberaCredTableExpired(t.vigente_em, today, limit));
+        if (valid.length === 0) return { status: "indisponivel", motivo: "tabela_vencida" };
+
+        const fala = modelo?.trim();
+        let escolhido: string | null = null;
+        if (fala) {
+          const allModelos = [...new Set(tables.flatMap((t) => t.rows.map((r) => r.modelo)))];
+          const validModelos = [...new Set(valid.flatMap((t) => t.rows.map((r) => r.modelo)))];
+          const found = matchLiberaCredModelos(validModelos, fala);
+          if (found.length > 1) return { status: "ambiguo", modelos_possiveis: found };
+          if (found.length === 0) {
+            // O modelo só existe numa tabela vencida: não cota por ela.
+            if (matchLiberaCredModelos(allModelos, fala).length > 0) return { status: "indisponivel", motivo: "tabela_vencida" };
+            return { status: "modelo_nao_encontrado", modelos_disponiveis: validModelos };
+          }
+          escolhido = found[0]!;
+        }
+
+        const programas = valid
           .map((t) => ({
             programa: t.programa,
             tabela: formatVigencia(t.vigente_em),
             condicoes: t.conditions_text,
-            linhas: t.rows.filter((r) => !query || matchesModel(r.modelo, query)).map(formatRow),
+            linhas: t.rows.filter((r) => escolhido == null || r.modelo === escolhido).map(formatRow),
           }))
           .filter((p) => p.linhas.length > 0);
-        if (programas.length === 0) {
-          if (!query) return { status: "indisponivel" };
-          const modelos_disponiveis = [...new Set(tables.flatMap((t) => t.rows.map((r) => r.modelo)))];
-          return { status: "modelo_nao_encontrado", modelos_disponiveis };
-        }
+        if (programas.length === 0) return { status: "indisponivel" };
         return { status: "ok", programas };
       } catch (err) {
         console.error("[consultarLiberaCred] falha:", err instanceof Error ? err.message : "erro");

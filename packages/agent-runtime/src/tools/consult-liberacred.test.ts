@@ -1,12 +1,17 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 
-const mocks = vi.hoisted(() => ({ getPublishedLiberaCredTables: vi.fn(), getAdminClient: vi.fn(() => ({})) }));
+const mocks = vi.hoisted(() => ({
+  getPublishedLiberaCredTables: vi.fn(),
+  getAdminClient: vi.fn(() => ({})),
+  getOrganizationById: vi.fn(),
+}));
 vi.mock("@aula-agente/database", () => ({
   getPublishedLiberaCredTables: mocks.getPublishedLiberaCredTables,
   getAdminClient: mocks.getAdminClient,
+  getOrganizationById: mocks.getOrganizationById,
 }));
 
-import { createConsultLiberaCredTool } from "./consult-liberacred.js";
+import { createConsultLiberaCredTool, matchLiberaCredModelos } from "./consult-liberacred.js";
 
 const table = {
   id: "t1",
@@ -25,8 +30,13 @@ const exec = (input: object) => (createConsultLiberaCredTool({ organizationId: "
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // 10/10/2026 12:00 BRT: a tabela de 23/09/2026 está dentro do limite padrão de 30 dias.
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-10-10T15:00:00Z"));
   mocks.getPublishedLiberaCredTables.mockResolvedValue([table]);
+  mocks.getOrganizationById.mockResolvedValue({ settings: {} });
 });
+afterEach(() => vi.useRealTimers());
 
 describe("consultarLiberaCred", () => {
   it("fz25 acha FZ25 FAZER ABS, com valores formatados", async () => {
@@ -97,4 +107,74 @@ describe("consultarLiberaCred", () => {
     expect(await exec({})).toEqual({ status: "indisponivel" });
     spy.mockRestore();
   });
+
+  it("modelo ambíguo: não devolve valores, pede confirmação com modelos_possiveis", async () => {
+    mocks.getPublishedLiberaCredTables.mockResolvedValue([
+      { ...table, rows: [...table.rows, { modelo: "FACTOR 150 DX", valor_base: 15500, entrada_pct: 30, valor_entrada: 4650, parcelas: { "12": 720 } }] },
+    ]);
+    const r = await exec({ modelo: "Factor 150" });
+    expect(r).toEqual({ status: "ambiguo", modelos_possiveis: ["FACTOR 150 ED", "FACTOR 150 DX"] });
+    expect(JSON.stringify(r)).not.toContain("700");
+    const dx = await exec({ modelo: "Factor 150 DX" });
+    expect(dx.programas[0].linhas.map((l: any) => l.modelo)).toEqual(["FACTOR 150 DX"]);
+    const ed = await exec({ modelo: "factor 150 ed" });
+    expect(ed.programas[0].linhas.map((l: any) => l.modelo)).toEqual(["FACTOR 150 ED"]);
+  });
+
+  it("descrição manda confirmar com o cliente no status ambiguo", () => {
+    const d = createConsultLiberaCredTool({ organizationId: "org" }).description!;
+    expect(d).toContain("ambiguo");
+    expect(d).toContain("modelos_possiveis");
+  });
+
+  it("validade conta só pela vigência: publicada hoje com vigência de 23/09 está vencida em 03/12", async () => {
+    vi.setSystemTime(new Date("2026-12-03T15:00:00Z"));
+    mocks.getPublishedLiberaCredTables.mockResolvedValue([{ ...table, published_at: "2026-12-03T12:00:00Z" }]);
+    expect(await exec({ modelo: "fz25" })).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
+    expect(await exec({})).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
+  });
+
+  it("usa o limite configurado na organização (libera_cred_table_max_age_days)", async () => {
+    vi.setSystemTime(new Date("2026-12-03T15:00:00Z"));
+    mocks.getOrganizationById.mockResolvedValue({ settings: { libera_cred_table_max_age_days: 90 } });
+    expect((await exec({ modelo: "fz25" })).status).toBe("ok");
+    mocks.getOrganizationById.mockResolvedValue({ settings: { libera_cred_table_max_age_days: 60 } });
+    expect((await exec({ modelo: "fz25" })).status).toBe("indisponivel");
+  });
+
+  it("sem vigência: indisponivel (vencida)", async () => {
+    mocks.getPublishedLiberaCredTables.mockResolvedValue([{ ...table, vigente_em: null }]);
+    expect(await exec({ modelo: "fz25" })).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
+  });
+
+  it("modelo que só existe em programa vencido: indisponivel, nunca cota pela tabela vencida", async () => {
+    const velha = { ...table, id: "t0", programa: "Antigo", vigente_em: "2026-01-08",
+      rows: [{ modelo: "NMAX", valor_base: 20000, entrada_pct: 30, valor_entrada: 6000, parcelas: { "12": 900 } }] };
+    mocks.getPublishedLiberaCredTables.mockResolvedValue([table, velha]);
+    expect(await exec({ modelo: "nmax" })).toEqual({ status: "indisponivel", motivo: "tabela_vencida" });
+    const all = await exec({});
+    expect(all.programas.map((p: any) => p.programa)).toEqual(["Libera Cred"]);
+  });
+
+  it("falha ao ler o limite: usa o padrão de 30 dias, sem lançar", async () => {
+    mocks.getOrganizationById.mockRejectedValue(new Error("x"));
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    expect((await exec({ modelo: "fz25" })).status).toBe("ok");
+    spy.mockRestore();
+  });
+});
+
+describe("matchLiberaCredModelos", () => {
+  const modelos = ["Factor 150", "Factor 150 DX", "FZ15", "FZ25", "Crosser S", "Crosser Z", "MT-03"];
+  it("únicos", () => {
+    expect(matchLiberaCredModelos(modelos, "fz25")).toEqual(["FZ25"]);
+    expect(matchLiberaCredModelos(modelos, "factor 150 dx")).toEqual(["Factor 150 DX"]);
+    expect(matchLiberaCredModelos(modelos, "Factor 150 ED")).toEqual(["Factor 150"]);
+    expect(matchLiberaCredModelos(modelos, "mt 03")).toEqual(["MT-03"]);
+  });
+  it("ambíguos", () => {
+    expect(matchLiberaCredModelos(modelos, "Factor 150")).toEqual(["Factor 150", "Factor 150 DX"]);
+    expect(matchLiberaCredModelos(modelos, "crosser")).toEqual(["Crosser S", "Crosser Z"]);
+  });
+  it("nenhum", () => expect(matchLiberaCredModelos(modelos, "fazer 250")).toEqual([]));
 });

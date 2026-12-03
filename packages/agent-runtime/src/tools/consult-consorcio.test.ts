@@ -160,13 +160,38 @@ describe("consultarConsorcio tool", () => {
     expect(red.parcela_reduzida_ate_contemplacao.itens[0].credito_cheio_fmt).toBe("R$ 38.000,00");
   });
 
-  it("cota reduzida: o campo genérico valor_credito(_fmt) é o crédito até a contemplação, nunca o cheio", async () => {
+  it("cota reduzida: sem campo genérico de crédito, só credito_ate_contemplacao e credito_cheio com nome explícito", async () => {
     const r = await exec({ credito_desejado: 38000 });
     for (const i of r.opcoes[0].parcela_reduzida_ate_contemplacao.itens) {
-      expect(i.valor_credito).toBe(i.credito_ate_contemplacao);
-      expect(i.valor_credito_fmt).toBe(i.credito_ate_contemplacao_fmt);
+      expect(i).not.toHaveProperty("valor_credito");
+      expect(i).not.toHaveProperty("valor_credito_fmt");
+      expect(i.credito_ate_contemplacao).toBeLessThan(i.credito_cheio);
+      expect(i.parcela_fmt).toMatch(/^R\$ /);
     }
-    expect(r.opcoes[0].parcela_reduzida_ate_contemplacao.itens[0].valor_credito_fmt).toBe("R$ 26.600,00");
+    expect(JSON.stringify(r.opcoes[0].parcela_reduzida_ate_contemplacao.itens)).not.toContain('"valor_credito');
+  });
+
+  it("descrição manda dizer crédito até a contemplação e cheio juntos, e nunca o cheio como disponível", () => {
+    const d = createConsultConsorcioTool({ organizationId: "org" }).description!;
+    expect(d).toContain("credito_ate_contemplacao_fmt");
+    expect(d).toContain("Nunca apresente o crédito cheio como disponível antes da contemplação");
+    expect(d).toContain("modelos_possiveis");
+  });
+
+  it("modelo ambíguo: sem valores, devolve modelos_possiveis e não grava como sem regra", async () => {
+    const mk = (id: string, label: string, aliases: string[], site_bem: string): ConsorcioRule =>
+      ({ id, label, aliases, site_bem, produto: "Motocicletas", observacao: null, ativo: true });
+    mocks.listConsorcioRules.mockResolvedValue([
+      mk("ed", "Factor 150 ED", ["factor 150", "factor"], "FACTOR 150 ED - 110% TOP"),
+      // O fixture de 02/12 não tem a DX: aponta para outro bem só para provar que o nome completo escolhe a regra certa.
+      mk("dx", "Factor 150 DX", ["factor 150 dx"], "FZ15 FAZER ABS - 110% TOP"),
+    ]);
+    const r = await exec({ modelo: "Factor 150" });
+    expect(r).toEqual({ status: "ambiguo", coleta: expect.stringMatching(/^coleta de /), modelos_possiveis: ["Factor 150 DX", "Factor 150 ED"] });
+    expect(mocks.recordUnmatchedConsorcioQuery).not.toHaveBeenCalled();
+    const dx = await exec({ modelo: "Factor 150 DX" });
+    expect(dx.status).toBe("ok");
+    expect(dx.bem).toBe("FZ15 FAZER ABS - 110% TOP");
   });
 
   it("sandbox não grava consulta sem regra", async () => {

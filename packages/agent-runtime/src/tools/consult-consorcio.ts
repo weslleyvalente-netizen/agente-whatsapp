@@ -12,10 +12,11 @@ import {
   formatBRL,
   formatColetaLabel,
   isColetaStale,
-  matchConsorcioRule,
+  resolveConsorcioRuleMatch,
   normalizeModelText,
   selectBensByCredit,
   type ConsorcioQuote,
+  type ReducedQuoteItem,
 } from "@aula-agente/shared";
 import { getColetaSnapshot, type ColetaSnapshot } from "../price-tables/coleta-client.js";
 
@@ -55,7 +56,11 @@ export function sanitizeUnmatchedModelText(text: string): string {
   return out.join(" ");
 }
 
-export type ConsorcioResult = ConsorcioQuote | { status: "ok_multi"; coleta: string; opcoes: ConsorcioQuote[] };
+export type ConsorcioResult =
+  | ConsorcioQuote
+  | { status: "ok_multi"; coleta: string; opcoes: ConsorcioQuote[] }
+  /** Mais de um modelo ou versão possível: sem valores, a MarIAna pergunta qual antes de cotar. */
+  | { status: "ambiguo"; coleta: string; modelos_possiveis: string[] };
 
 export async function resolveConsorcioQuote(
   db: SupabaseClient,
@@ -85,8 +90,11 @@ export async function resolveConsorcioQuote(
   const modelo = input.modelo?.trim();
   if (modelo) {
     const rules = await listConsorcioRules(db, orgId, { activeOnly: true });
-    const rule = matchConsorcioRule(rules, modelo);
-    if (!rule) {
+    const match = resolveConsorcioRuleMatch(rules, modelo);
+    if (match.kind === "ambiguo") {
+      return { status: "ambiguo", coleta: coletaLabel, modelos_possiveis: match.rules.map((r) => r.label) };
+    }
+    if (match.kind === "nenhum") {
       const texto = sanitizeUnmatchedModelText(modelo);
       if (opts.recordUnmatched && texto) {
         try {
@@ -97,7 +105,7 @@ export async function resolveConsorcioQuote(
       }
       return { status: "sem_regra", coleta: coletaLabel };
     }
-    return quote(rule.site_bem, rule.produto, rule.observacao);
+    return quote(match.rule.site_bem, match.rule.produto, match.rule.observacao);
   }
 
   if (typeof input.credito_desejado === "number" && input.credito_desejado > 0) {
@@ -116,8 +124,22 @@ function withFmt<T extends { parcela: number; valor_credito: number }>(item: T) 
   return { ...item, parcela_fmt: formatBRL(item.parcela), valor_credito_fmt: formatBRL(item.valor_credito) };
 }
 
-function decorate(q: ConsorcioResult): unknown {
-  if (q.status === "ok_multi") return { ...q, opcoes: q.opcoes.map(decorate) };
+/**
+ * Na cota reduzida, o item sai SEM `valor_credito`/`valor_credito_fmt`: os únicos créditos são os de nome explícito,
+ * `credito_ate_contemplacao` (o que vale até contemplar) e `credito_cheio` (só depois de contemplado).
+ */
+function reducedItem(i: ReducedQuoteItem) {
+  const { valor_credito: _omit, ...rest } = i;
+  return {
+    ...rest,
+    parcela_fmt: formatBRL(i.parcela),
+    credito_ate_contemplacao_fmt: formatBRL(i.credito_ate_contemplacao),
+    credito_cheio_fmt: formatBRL(i.credito_cheio),
+  };
+}
+
+export function decorateConsorcioResult(q: ConsorcioResult): unknown {
+  if (q.status === "ok_multi") return { ...q, opcoes: q.opcoes.map(decorateConsorcioResult) };
   if (q.status !== "ok") return q;
   return {
     ...q,
@@ -125,11 +147,7 @@ function decorate(q: ConsorcioResult): unknown {
     menor_parcela: q.menor_parcela && withFmt(q.menor_parcela),
     parcela_reduzida_ate_contemplacao: q.parcela_reduzida_ate_contemplacao && {
       ...q.parcela_reduzida_ate_contemplacao,
-      itens: q.parcela_reduzida_ate_contemplacao.itens.map((i) => ({
-        ...withFmt(i),
-        credito_ate_contemplacao_fmt: formatBRL(i.credito_ate_contemplacao),
-        credito_cheio_fmt: formatBRL(i.credito_cheio),
-      })),
+      itens: q.parcela_reduzida_ate_contemplacao.itens.map(reducedItem),
     },
   };
 }
@@ -138,8 +156,11 @@ export function createConsultConsorcioTool(params: { organizationId: string; san
   return tool({
     description:
       "Consulta as parcelas de consórcio na coleta diária do site de grupos. Use SEMPRE que o cliente pedir valor, parcela ou crédito de consórcio. " +
-      "Nunca informe valor de consórcio que não tenha vindo deste retorno, e cite sempre o campo `coleta` (ex.: \"coleta de 02/12 às 08:14\"). " +
-      "Use os campos terminados em _fmt para falar valores. Se vier `parcela_reduzida_ate_contemplacao`, repasse o `aviso` ao cliente e nunca misture esses valores com os normais; nesse bloco o `valor_credito` é o crédito até a contemplação, e o `credito_cheio` só vale depois de contemplado. " +
+      "Nunca informe valor de consórcio que não tenha vindo deste retorno (nem de tabela antiga, do histórico da conversa ou de memória), e cite sempre o campo `coleta` (ex.: \"coleta de 02/12 às 08:14\"). " +
+      "Use os campos terminados em _fmt para falar valores. " +
+      "Se vier `parcela_reduzida_ate_contemplacao`: é cota com parcela reduzida até a contemplação. Repasse o `aviso` exatamente como veio, nunca misture esses valores com os normais e sempre diga as duas coisas juntas: " +
+      "até ser contemplado o crédito é `credito_ate_contemplacao_fmt`, e o `credito_cheio_fmt` só vale depois da contemplação. Nunca apresente o crédito cheio como disponível antes da contemplação. " +
+      "Se o status for `ambiguo`, NÃO apresente valores: pergunte ao cliente qual destes modelos ele quer (`modelos_possiveis`) e consulte de novo com o escolhido. " +
       "Se o cliente pedir um prazo específico, passe `prazo` (meses). Se vier `prazo_solicitado_disponivel: false`, diga que o prazo pedido não está disponível e mostre o prazo mais próximo que veio nos itens. Passe `modelo` para motos (ex.: \"CG 160 Titan\"); para carro ou imóvel passe `produto` e `credito_desejado`. " +
       "Se o status for `sem_regra`, `bem_sem_vagas` ou `indisponivel`, NÃO cote: diga que vai confirmar e ofereça o consultor.",
     inputSchema: z.object({
@@ -151,7 +172,7 @@ export function createConsultConsorcioTool(params: { organizationId: string; san
     execute: async (input) => {
       try {
         const result = await resolveConsorcioQuote(getAdminClient(), params.organizationId, input, { recordUnmatched: !params.sandbox });
-        return decorate(result);
+        return decorateConsorcioResult(result);
       } catch (err) {
         console.error("[consultarConsorcio] falha:", err instanceof Error ? err.message : "erro");
         return { status: "indisponivel" };
