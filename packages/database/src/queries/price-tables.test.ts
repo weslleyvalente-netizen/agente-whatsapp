@@ -6,6 +6,8 @@ import {
   recordUnmatchedConsorcioQuery,
   replaceLiberaCredDraft,
   listLiberaCredTables,
+  createLiberaCredDraft,
+  listUnmatchedConsorcioQueries,
 } from "./price-tables.js";
 
 // Cliente falso: cada from(tabela) devolve um construtor encadeável que registra as chamadas e
@@ -54,15 +56,28 @@ describe("getPriceTableSettings", () => {
 });
 
 describe("replaceLiberaCredDraft", () => {
-  const d = { programa: "P", vigente_em: "2026-12-01", conditions_text: "c", rows: [], acknowledged_flags: [], extraction_flags: [] };
-  it("recusa tabela já publicada e não altera nada", async () => {
-    const { client, calls } = fakeClient({ liberacred_tables: [{ data: { id: "t", status: "published" } }] });
+  const d = { programa: "P", vigente_em: "2026-12-01", conditions_text: "c", rows: [], acknowledged_flags: ["a"], extraction_flags: [] };
+  it("chama a RPC atômica replace_liberacred_draft e relê a tabela", async () => {
+    const { client, rpcCalls } = fakeClient({ liberacred_tables: [{ data: { id: "t", status: "draft", liberacred_rows: [] } }] }, { data: "t" });
+    const out = await replaceLiberaCredDraft(client, "org", "t", d);
+    expect(rpcCalls[0]!.fn).toBe("replace_liberacred_draft");
+    expect(rpcCalls[0]!.args).toMatchObject({ p_org: "org", p_table: "t", p_programa: "P", p_acknowledged_flags: ["a"] });
+    expect(out.id).toBe("t");
+  });
+  it("tabela já publicada: propaga o erro e não altera nada fora da RPC", async () => {
+    const { client, calls } = fakeClient({}, { error: new Error("Tabela já publicada não pode ser editada") });
     await expect(replaceLiberaCredDraft(client, "org", "t", d)).rejects.toThrow("Tabela já publicada não pode ser editada");
     expect(calls.some((c) => c.op === "update" || c.op === "delete" || c.op === "insert")).toBe(false);
   });
-  it("tabela inexistente lança erro", async () => {
-    const { client } = fakeClient({ liberacred_tables: [{ data: null }] });
-    await expect(replaceLiberaCredDraft(client, "org", "t", d)).rejects.toThrow("Tabela não encontrada");
+});
+
+describe("createLiberaCredDraft", () => {
+  it("cria pela RPC atômica create_liberacred_draft", async () => {
+    const { client, rpcCalls } = fakeClient({ liberacred_tables: [{ data: { id: "n", status: "draft", liberacred_rows: [] } }] }, { data: "n" });
+    const out = await createLiberaCredDraft(client, "org", { programa: "P", vigente_em: null, conditions_text: "", rows: [], source_pdf_path: null, extraction_flags: [] }, "u");
+    expect(rpcCalls[0]!.fn).toBe("create_liberacred_draft");
+    expect(rpcCalls[0]!.args).toMatchObject({ p_org: "org", p_user: "u" });
+    expect(out.id).toBe("n");
   });
 });
 
@@ -85,6 +100,30 @@ describe("recordUnmatchedConsorcioQuery", () => {
     const { client, rpcCalls } = fakeClient();
     await recordUnmatchedConsorcioQuery(client, "org", "bros 160");
     expect(rpcCalls).toEqual([{ fn: "record_consorcio_unmatched", args: { p_org: "org", p_text: "bros 160" } }]);
+  });
+});
+
+describe("recordUnmatchedConsorcioQuery limite", () => {
+  it("trunca o texto em 120 caracteres", async () => {
+    const { client, rpcCalls } = fakeClient();
+    await recordUnmatchedConsorcioQuery(client, "org", "a".repeat(300));
+    expect((rpcCalls[0]!.args as any).p_text).toHaveLength(120);
+  });
+});
+
+describe("listUnmatchedConsorcioQueries", () => {
+  it("mapeia occurrences para count", async () => {
+    const { client } = fakeClient({ consorcio_unmatched_queries: [{ data: [{ text: "x", occurrences: 3, last_seen_at: "t" }] }] });
+    expect(await listUnmatchedConsorcioQueries(client, "org", 5)).toEqual([{ text: "x", count: 3, last_seen_at: "t" }]);
+  });
+});
+
+describe("getPriceTableSettings cópia", () => {
+  it("devolve cópia profunda dos padrões", async () => {
+    const { client } = fakeClient({ price_table_settings: [{ data: null }] });
+    const s = await getPriceTableSettings(client, "org");
+    s.consorcio_prazos.Motocicletas!.push(99);
+    expect(DEFAULT_PRICE_TABLE_SETTINGS.consorcio_prazos.Motocicletas).not.toContain(99);
   });
 });
 

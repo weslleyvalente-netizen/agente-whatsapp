@@ -35,8 +35,9 @@ ALTER TABLE public.price_table_settings ENABLE ROW LEVEL SECURITY;
 -- Modelos pedidos pelo cliente que não casaram com nenhuma regra. Só o texto normalizado e o contador; nada de cliente ou conversa.
 CREATE TABLE IF NOT EXISTS public.consorcio_unmatched_queries (
   organization_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
-  text text NOT NULL,
-  count int NOT NULL DEFAULT 1,
+  -- Só o texto normalizado do modelo (limite de tamanho: nunca guarda frase de conversa).
+  text text NOT NULL CHECK (char_length(text) <= 120),
+  occurrences int NOT NULL DEFAULT 1,
   first_seen_at timestamptz NOT NULL DEFAULT now(),
   last_seen_at timestamptz NOT NULL DEFAULT now(),
   PRIMARY KEY (organization_id, text)
@@ -86,17 +87,79 @@ ALTER TABLE public.liberacred_rows ENABLE ROW LEVEL SECURITY;
 CREATE OR REPLACE FUNCTION public.record_consorcio_unmatched(p_org uuid, p_text text)
 RETURNS void
 LANGUAGE sql
+SET search_path = ''
 AS $$
   INSERT INTO public.consorcio_unmatched_queries (organization_id, text)
-  VALUES (p_org, p_text)
+  VALUES (p_org, left(p_text, 120))
   ON CONFLICT (organization_id, text)
-  DO UPDATE SET count = public.consorcio_unmatched_queries.count + 1, last_seen_at = now();
+  DO UPDATE SET occurrences = public.consorcio_unmatched_queries.occurrences + 1, last_seen_at = now();
+$$;
+
+-- Cria o rascunho com as linhas numa única transação.
+CREATE OR REPLACE FUNCTION public.create_liberacred_draft(
+  p_org uuid, p_programa text, p_vigente_em date, p_conditions_text text, p_source_pdf_path text,
+  p_extraction_flags jsonb, p_rows jsonb, p_user uuid)
+RETURNS uuid
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  v_id uuid;
+BEGIN
+  INSERT INTO public.liberacred_tables (organization_id, programa, status, vigente_em, conditions_text, source_pdf_path, extraction_flags, created_by)
+  VALUES (p_org, p_programa, 'draft', p_vigente_em, p_conditions_text, p_source_pdf_path, COALESCE(p_extraction_flags, '[]'::jsonb), p_user)
+  RETURNING id INTO v_id;
+
+  INSERT INTO public.liberacred_rows (table_id, modelo, valor_base, entrada_pct, valor_entrada, parcelas, ordem)
+  SELECT v_id, r.value->>'modelo', (r.value->>'valor_base')::numeric, (r.value->>'entrada_pct')::numeric,
+         (r.value->>'valor_entrada')::numeric, COALESCE(r.value->'parcelas', '{}'::jsonb), (r.ordinality - 1)::int
+  FROM jsonb_array_elements(COALESCE(p_rows, '[]'::jsonb)) WITH ORDINALITY AS r(value, ordinality);
+
+  RETURN v_id;
+END;
+$$;
+
+-- Substitui cabeçalho e linhas de um rascunho numa única transação (a linha fica travada: publicação concorrente espera).
+CREATE OR REPLACE FUNCTION public.replace_liberacred_draft(
+  p_org uuid, p_table uuid, p_programa text, p_vigente_em date, p_conditions_text text,
+  p_rows jsonb, p_acknowledged_flags text[], p_extraction_flags jsonb)
+RETURNS uuid
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  v_id uuid;
+BEGIN
+  SELECT id INTO v_id
+  FROM public.liberacred_tables
+  WHERE id = p_table AND organization_id = p_org AND status = 'draft'
+  FOR UPDATE;
+
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'Tabela já publicada não pode ser editada';
+  END IF;
+
+  UPDATE public.liberacred_tables
+  SET programa = p_programa, vigente_em = p_vigente_em, conditions_text = p_conditions_text,
+      acknowledged_flags = COALESCE(p_acknowledged_flags, '{}'), extraction_flags = COALESCE(p_extraction_flags, '[]'::jsonb)
+  WHERE id = p_table;
+
+  DELETE FROM public.liberacred_rows WHERE table_id = p_table;
+
+  INSERT INTO public.liberacred_rows (table_id, modelo, valor_base, entrada_pct, valor_entrada, parcelas, ordem)
+  SELECT p_table, r.value->>'modelo', (r.value->>'valor_base')::numeric, (r.value->>'entrada_pct')::numeric,
+         (r.value->>'valor_entrada')::numeric, COALESCE(r.value->'parcelas', '{}'::jsonb), (r.ordinality - 1)::int
+  FROM jsonb_array_elements(COALESCE(p_rows, '[]'::jsonb)) WITH ORDINALITY AS r(value, ordinality);
+
+  RETURN p_table;
+END;
 $$;
 
 -- Publica um rascunho numa única transação: arquiva a publicada do mesmo programa e publica esta.
 CREATE OR REPLACE FUNCTION public.publish_liberacred_table(p_org uuid, p_table uuid, p_user uuid)
 RETURNS uuid
 LANGUAGE plpgsql
+SET search_path = ''
 AS $$
 DECLARE
   v_programa text;
@@ -111,6 +174,10 @@ BEGIN
     RAISE EXCEPTION 'Tabela não encontrada ou não está em rascunho';
   END IF;
 
+  IF NOT EXISTS (SELECT 1 FROM public.liberacred_rows WHERE table_id = p_table) THEN
+    RAISE EXCEPTION 'Tabela sem linhas não pode ser publicada';
+  END IF;
+
   UPDATE public.liberacred_tables
   SET status = 'archived'
   WHERE organization_id = p_org AND programa = v_programa AND status = 'published';
@@ -120,14 +187,21 @@ BEGIN
   WHERE id = p_table;
 
   RETURN p_table;
+EXCEPTION
+  WHEN unique_violation THEN
+    RAISE EXCEPTION 'Já existe uma tabela publicada para este programa; tente de novo';
 END;
 $$;
 
 -- Só a service role chama as funções.
 REVOKE ALL ON FUNCTION public.record_consorcio_unmatched(uuid, text) FROM PUBLIC, anon, authenticated;
 REVOKE ALL ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid) FROM PUBLIC, anon, authenticated;
+REVOKE ALL ON FUNCTION public.replace_liberacred_draft(uuid, uuid, text, date, text, jsonb, text[], jsonb) FROM PUBLIC, anon, authenticated;
 GRANT EXECUTE ON FUNCTION public.record_consorcio_unmatched(uuid, text) TO service_role;
 GRANT EXECUTE ON FUNCTION public.publish_liberacred_table(uuid, uuid, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.create_liberacred_draft(uuid, text, date, text, text, jsonb, jsonb, uuid) TO service_role;
+GRANT EXECUTE ON FUNCTION public.replace_liberacred_draft(uuid, uuid, text, date, text, jsonb, text[], jsonb) TO service_role;
 
 -- Bucket privado para os PDFs de tabela (escrita e leitura só pela API, com a service role).
 INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)

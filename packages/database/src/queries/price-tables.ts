@@ -60,7 +60,7 @@ function pickSettings(row: Record<string, any>): PriceTableSettings {
 export async function getPriceTableSettings(db: SupabaseClient, orgId: string): Promise<PriceTableSettings> {
   const { data, error } = await db.from("price_table_settings").select(SETTINGS_COLUMNS).eq("organization_id", orgId).maybeSingle();
   if (error) throw error;
-  return data ? pickSettings(data) : { ...DEFAULT_PRICE_TABLE_SETTINGS };
+  return data ? pickSettings(data) : structuredClone(DEFAULT_PRICE_TABLE_SETTINGS);
 }
 
 export async function upsertPriceTableSettings(db: SupabaseClient, orgId: string, s: PriceTableSettings, userId: string): Promise<PriceTableSettings> {
@@ -74,20 +74,20 @@ export async function upsertPriceTableSettings(db: SupabaseClient, orgId: string
 }
 
 export async function recordUnmatchedConsorcioQuery(db: SupabaseClient, orgId: string, normalizedText: string): Promise<void> {
-  const { error } = await db.rpc("record_consorcio_unmatched", { p_org: orgId, p_text: normalizedText });
+  const { error } = await db.rpc("record_consorcio_unmatched", { p_org: orgId, p_text: normalizedText.slice(0, 120) });
   if (error) throw error;
 }
 
 export async function listUnmatchedConsorcioQueries(db: SupabaseClient, orgId: string, limit: number): Promise<{ text: string; count: number; last_seen_at: string }[]> {
   const { data, error } = await db
     .from("consorcio_unmatched_queries")
-    .select("text, count, last_seen_at")
+    .select("text, occurrences, last_seen_at")
     .eq("organization_id", orgId)
-    .order("count", { ascending: false })
+    .order("occurrences", { ascending: false })
     .order("last_seen_at", { ascending: false })
     .limit(limit);
   if (error) throw error;
-  return (data ?? []) as { text: string; count: number; last_seen_at: string }[];
+  return (data ?? []).map((r: any) => ({ text: r.text, count: r.occurrences, last_seen_at: r.last_seen_at }));
 }
 
 export interface LiberaCredTable {
@@ -154,49 +154,24 @@ async function mustGetTable(db: SupabaseClient, orgId: string, id: string): Prom
   return t;
 }
 
-function rowsPayload(tableId: string, rows: LiberaCredRow[]) {
-  return rows.map((r, i) => ({
-    table_id: tableId,
-    modelo: r.modelo,
-    valor_base: r.valor_base,
-    entrada_pct: r.entrada_pct,
-    valor_entrada: r.valor_entrada,
-    parcelas: r.parcelas,
-    ordem: i,
-  }));
-}
-
 export async function createLiberaCredDraft(
   db: SupabaseClient,
   orgId: string,
   d: { programa: string; vigente_em: string | null; conditions_text: string; rows: LiberaCredRow[]; source_pdf_path: string | null; extraction_flags: LiberaCredFlag[] },
   userId: string,
 ): Promise<LiberaCredTable> {
-  const { data, error } = await db
-    .from("liberacred_tables")
-    .insert({
-      organization_id: orgId,
-      programa: d.programa,
-      status: "draft",
-      vigente_em: d.vigente_em,
-      conditions_text: d.conditions_text,
-      source_pdf_path: d.source_pdf_path,
-      extraction_flags: d.extraction_flags,
-      created_by: userId,
-    })
-    .select("id")
-    .single();
+  const { data, error } = await db.rpc("create_liberacred_draft", {
+    p_org: orgId,
+    p_programa: d.programa,
+    p_vigente_em: d.vigente_em,
+    p_conditions_text: d.conditions_text,
+    p_source_pdf_path: d.source_pdf_path,
+    p_extraction_flags: d.extraction_flags,
+    p_rows: d.rows,
+    p_user: userId,
+  });
   if (error) throw error;
-  const id = (data as { id: string }).id;
-  if (d.rows.length > 0) {
-    const { error: rowsError } = await db.from("liberacred_rows").insert(rowsPayload(id, d.rows));
-    if (rowsError) {
-      // Sem linhas o rascunho não serve: remove para não deixar tabela vazia.
-      await db.from("liberacred_tables").delete().eq("organization_id", orgId).eq("id", id);
-      throw rowsError;
-    }
-  }
-  return mustGetTable(db, orgId, id);
+  return mustGetTable(db, orgId, data as string);
 }
 
 export async function replaceLiberaCredDraft(
@@ -205,34 +180,17 @@ export async function replaceLiberaCredDraft(
   id: string,
   d: LiberaCredDraftUpdate & { extraction_flags: LiberaCredFlag[] },
 ): Promise<LiberaCredTable> {
-  const current = await getLiberaCredTable(db, orgId, id);
-  if (!current) throw new Error("Tabela não encontrada");
-  if (current.status !== "draft") throw new Error("Tabela já publicada não pode ser editada");
-
-  // Condição status = 'draft' no UPDATE: se alguém publicar no meio, nada é alterado.
-  const { data: updated, error } = await db
-    .from("liberacred_tables")
-    .update({
-      programa: d.programa,
-      vigente_em: d.vigente_em,
-      conditions_text: d.conditions_text,
-      acknowledged_flags: d.acknowledged_flags,
-      extraction_flags: d.extraction_flags,
-    })
-    .eq("organization_id", orgId)
-    .eq("id", id)
-    .eq("status", "draft")
-    .select("id")
-    .maybeSingle();
+  const { error } = await db.rpc("replace_liberacred_draft", {
+    p_org: orgId,
+    p_table: id,
+    p_programa: d.programa,
+    p_vigente_em: d.vigente_em,
+    p_conditions_text: d.conditions_text,
+    p_rows: d.rows,
+    p_acknowledged_flags: d.acknowledged_flags,
+    p_extraction_flags: d.extraction_flags,
+  });
   if (error) throw error;
-  if (!updated) throw new Error("Tabela já publicada não pode ser editada");
-
-  const { error: delError } = await db.from("liberacred_rows").delete().eq("table_id", id);
-  if (delError) throw delError;
-  if (d.rows.length > 0) {
-    const { error: insError } = await db.from("liberacred_rows").insert(rowsPayload(id, d.rows));
-    if (insError) throw insError;
-  }
   return mustGetTable(db, orgId, id);
 }
 
