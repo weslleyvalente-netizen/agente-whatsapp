@@ -1,12 +1,17 @@
+import {randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
+import multipart from '@fastify/multipart';
 import {z} from 'zod';
-import {consorcioRuleInputSchema,priceTableSettingsSchema,isColetaStale} from '@aula-agente/shared';
-import {getAdminClient,listConsorcioRules,insertConsorcioRule,updateConsorcioRule,deleteConsorcioRule,getPriceTableSettings,upsertPriceTableSettings,listUnmatchedConsorcioQueries} from '@aula-agente/database';
+import {consorcioRuleInputSchema,priceTableSettingsSchema,isColetaStale,liberaCredDraftUpdateSchema,checkLiberaCredDraft} from '@aula-agente/shared';
+import {listLiberaCredTables,getPublishedLiberaCredTables,getLiberaCredTable,createLiberaCredDraft,replaceLiberaCredDraft,publishLiberaCredTable,getAdminClient,listConsorcioRules,insertConsorcioRule,updateConsorcioRule,deleteConsorcioRule,getPriceTableSettings,upsertPriceTableSettings,listUnmatchedConsorcioQueries} from '@aula-agente/database';
 import {getColetaSnapshot,resolveConsorcioQuote} from '@aula-agente/agent-runtime';
 import {authMiddleware} from '../../middleware/auth.js';
 import {isManager} from '../../lib/lead-visibility.js';
+import {extractLiberaCredFromPdf,NO_ANTHROPIC_AGENT_ERROR} from '../../services/liberacred-import.service.js';
 const uuid=z.string().uuid();
-type Params={organizationId:string;ruleId?:string};
+type Params={organizationId:string;ruleId?:string;tableId?:string};
+const BUCKET='price-table-pdfs';
+const MAX_PDF=20*1024*1024;
 const prefix='/organizations/:organizationId/price-tables';
 const previewSchema=z.object({modelo:z.string().min(1).optional(),produto:z.string().min(1).optional(),credito_desejado:z.number().positive().optional(),prazo:z.number().int().positive().optional()})
  .refine(v=>v.modelo!==undefined||v.credito_desejado!==undefined);
@@ -20,7 +25,14 @@ export default async function priceTablesRoutes(app:FastifyInstance){
   if(!uuid.safeParse(org).success||!req.user.memberships.some(m=>m.organization_id===org&&isManager(m.role)))return reply.code(403).send({error:'Acesso restrito.'});
  });
  // Never log request bodies from this plugin.
- app.setErrorHandler((_error,_req,reply)=>reply.code(503).send({error:'Serviço indisponível. Tente novamente em instantes.'}));
+ app.setErrorHandler((error,_req,reply)=>{
+  const status=(error as {statusCode?:number}).statusCode;
+  if(typeof status==='number'&&status>=400&&status<500){
+   return reply.code(status).send({error:status===413?'Arquivo maior que 20 MB':'Envie um arquivo PDF'});
+  }
+  return reply.code(503).send({error:'Serviço indisponível. Tente novamente em instantes.'});
+ });
+ app.register(multipart,{limits:{fileSize:MAX_PDF,files:1}});
  const db=()=>getAdminClient();
  const user=(req:FastifyRequest)=>req.user.id;
 
@@ -71,5 +83,85 @@ export default async function priceTablesRoutes(app:FastifyInstance){
   const parsed=previewSchema.safeParse(req.body);
   if(!parsed.success)return reply.code(400).send({error:'Informe o modelo ou o crédito desejado.'});
   return resolveConsorcioQuote(db(),req.params.organizationId,parsed.data,{recordUnmatched:false});
+ });
+
+ // ---- Libera Cred ----
+ const lc=prefix+'/liberacred';
+ const draftBody=z.object({programa:z.string().trim().min(1).max(120)});
+ const dbMessage=(e:unknown)=>code(e)==='P0001'?String((e as {message?:string}).message??''):null;
+ async function previousFor(org:string,programa:string,exceptId?:string){
+  const t=(await getPublishedLiberaCredTables(db(),org)).find(x=>x.programa===programa&&x.id!==exceptId&&x.vigente_em);
+  return t?{vigente_em:t.vigente_em as string,rows:t.rows}:null;
+ }
+ const tableId=(req:FastifyRequest<{Params:Params}>)=>uuid.safeParse(req.params.tableId).success?req.params.tableId!:null;
+
+ app.get<{Params:Params}>(lc,async(req)=>({tables:await listLiberaCredTables(db(),req.params.organizationId)}));
+
+ app.post<{Params:Params}>(lc+'/import',async(req,reply)=>{
+  const org=req.params.organizationId;
+  const file=await req.file();
+  if(!file||file.mimetype!=='application/pdf'){file?.file.resume();return reply.code(400).send({error:'Envie um arquivo PDF'});}
+  const pdf=await file.toBuffer();
+  if(pdf.subarray(0,4).toString('latin1')!=='%PDF')return reply.code(400).send({error:'Envie um arquivo PDF'});
+  const path=`${org}/${randomUUID()}.pdf`;
+  const bucket=db().storage.from(BUCKET);
+  const up=await bucket.upload(path,pdf,{contentType:'application/pdf',upsert:false});
+  if(up.error)throw up.error;
+  const cleanup=()=>bucket.remove([path]).catch(()=>undefined);
+  let result;
+  try{result=await extractLiberaCredFromPdf({pdf,organizationId:org});}
+  catch(e){
+   await cleanup();
+   if((e as Error)?.message===NO_ANTHROPIC_AGENT_ERROR)return reply.code(409).send({error:NO_ANTHROPIC_AGENT_ERROR});
+   req.log.warn({err:(e as Error)?.message},'liberacred pdf extraction failed');
+   return reply.code(502).send({error:'Não consegui ler o PDF; tente de novo ou crie a tabela à mão'});
+  }
+  try{
+   const {extraction,flags}=result;
+   const table=await createLiberaCredDraft(db(),org,{programa:extraction.programa,vigente_em:extraction.vigente_em,conditions_text:extraction.conditions_text,rows:extraction.rows,source_pdf_path:path,extraction_flags:flags},user(req));
+   return reply.code(201).send(table);
+  }catch(e){await cleanup();throw e;}
+ });
+
+ app.post<{Params:Params}>(lc+'/drafts',async(req,reply)=>{
+  const parsed=draftBody.safeParse(req.body);
+  if(!parsed.success)return reply.code(400).send({error:'Informe o nome do programa.'});
+  const table=await createLiberaCredDraft(db(),req.params.organizationId,{programa:parsed.data.programa,vigente_em:null,conditions_text:'',rows:[],source_pdf_path:null,extraction_flags:[]},user(req));
+  return reply.code(201).send(table);
+ });
+
+ app.put<{Params:Params}>(lc+'/drafts/:tableId',async(req,reply)=>{
+  const org=req.params.organizationId,id=tableId(req);
+  const parsed=liberaCredDraftUpdateSchema.safeParse(req.body);
+  if(!parsed.success)return reply.code(400).send({error:'Confira os dados da tabela.'});
+  const current=id?await getLiberaCredTable(db(),org,id):null;
+  if(!current)return reply.code(404).send({error:'Tabela não encontrada'});
+  if(current.status!=='draft')return reply.code(409).send({error:'Só é possível editar rascunhos'});
+  const settings=await getPriceTableSettings(db(),org);
+  const flags=checkLiberaCredDraft(parsed.data,await previousFor(org,parsed.data.programa,id!),settings.liberacred_change_alert_pct);
+  try{return await replaceLiberaCredDraft(db(),org,id!,{...parsed.data,extraction_flags:flags});}
+  catch(e){const m=dbMessage(e);if(m)return reply.code(409).send({error:m});throw e;}
+ });
+
+ app.post<{Params:Params}>(lc+'/drafts/:tableId/publish',async(req,reply)=>{
+  const org=req.params.organizationId,id=tableId(req);
+  const current=id?await getLiberaCredTable(db(),org,id):null;
+  if(!current)return reply.code(404).send({error:'Tabela não encontrada'});
+  if(current.status!=='draft')return reply.code(409).send({error:'Tabela não está em rascunho'});
+  const settings=await getPriceTableSettings(db(),org);
+  const flags=checkLiberaCredDraft(current,await previousFor(org,current.programa,current.id),settings.liberacred_change_alert_pct);
+  const ack=new Set(current.acknowledged_flags);
+  if(flags.some(f=>f.level==='erro'||!ack.has(f.id)))return reply.code(409).send({error:'Há alertas sem confirmação',flags});
+  try{return await publishLiberaCredTable(db(),org,id!,user(req));}
+  catch(e){const m=dbMessage(e);if(m)return reply.code(409).send({error:m});throw e;}
+ });
+
+ app.get<{Params:Params}>(lc+'/:tableId/pdf',async(req,reply)=>{
+  const id=tableId(req);
+  const t=id?await getLiberaCredTable(db(),req.params.organizationId,id):null;
+  if(!t?.source_pdf_path)return reply.code(404).send({error:'PDF não encontrado'});
+  const {data,error}=await db().storage.from(BUCKET).createSignedUrl(t.source_pdf_path,600);
+  if(error||!data?.signedUrl)return reply.code(404).send({error:'PDF não encontrado'});
+  return {url:data.signedUrl};
  });
 }
