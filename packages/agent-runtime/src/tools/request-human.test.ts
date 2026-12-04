@@ -14,6 +14,7 @@ const distributeLeadForHandoff = vi.fn();
 const getActiveAssignmentRepUserId = vi.fn();
 const hasOpenDistributionException = vi.fn();
 const recordDistributionError = vi.fn();
+const getQualificationByConversationId = vi.fn();
 
 vi.mock("@aula-agente/database", () => ({
   getAdminClient: () => ({}),
@@ -30,6 +31,7 @@ vi.mock("@aula-agente/database", () => ({
   getActiveAssignmentRepUserId: (...args: unknown[]) => getActiveAssignmentRepUserId(...args),
   hasOpenDistributionException: (...args: unknown[]) => hasOpenDistributionException(...args),
   recordDistributionError: (...args: unknown[]) => recordDistributionError(...args),
+  getQualificationByConversationId: (...args: unknown[]) => getQualificationByConversationId(...args),
 }));
 
 const addToSendQueue = vi.fn();
@@ -67,6 +69,7 @@ beforeEach(() => {
   getActiveAssignmentRepUserId.mockResolvedValue(null);
   hasOpenDistributionException.mockResolvedValue(false);
   recordDistributionError.mockResolvedValue(null);
+  getQualificationByConversationId.mockResolvedValue(null);
 });
 
 describe("createRequestHumanTool lead distribution", () => {
@@ -116,7 +119,7 @@ describe("createRequestHumanTool", () => {
         conversation_id: "conv-1",
         trigger_type: "request_human",
         motivo: "cliente_pediu",
-        resumo: baseInput.resumo,
+        resumo: expect.stringContaining(`Situação: ${baseInput.resumo}`),
         urgencia: "normal",
         criado_por: "ia",
       })
@@ -469,5 +472,56 @@ describe("requestHuman: ordem das escritas por modo de distribuição", () => {
     await run();
     expect(addToSendQueue).toHaveBeenCalledWith("send-message", expect.objectContaining({ phone: "5511888880000" }));
     expect(createTaskWithDedup).not.toHaveBeenCalled();
+  });
+});
+
+describe("createRequestHumanTool: resumo estruturado para o vendedor", () => {
+  const briefing = {
+    bem_desejado: "CG 160", objetivo_compra: "Entregas", capacidade_mensal: "R$ 600 por mês",
+    principal_objecao: "Demora", modalidade_recomendada: "consorcio" as const, proxima_acao: "Ligar hoje",
+  };
+
+  it("grava o briefing formatado no handoff e deixa 'Não informado' no que não foi dito", async () => {
+    await createRequestHumanTool(context).execute!({ ...baseInput, briefing }, {} as never);
+    const gravado = createHandoffEvent.mock.calls[0][1].resumo as string;
+    expect(gravado).toContain("Bem desejado: CG 160");
+    expect(gravado).toContain("Modalidade mais adequada: Consórcio");
+    expect(gravado).toContain("Urgência do cliente: Não informado");
+    expect(gravado).toContain("Outros decisores: Não informado");
+  });
+
+  it("motivo comercial sem briefing sai estruturado com o que já está registrado na conversa", async () => {
+    getQualificationByConversationId.mockResolvedValue({ product_model: "Biz 125", down_payment_amount: 2000, target_installment_amount: null, bid_amount: null, urgency: null, usage_purpose: null, product_interest: null });
+    await createRequestHumanTool(context).execute!(baseInput, {} as never);
+    const gravado = createHandoffEvent.mock.calls[0][1].resumo as string;
+    expect(gravado).toContain("Bem desejado: Biz 125");
+    expect(gravado).toContain("Entrada/lance disponível: Entrada: R$ 2.000,00");
+    expect(gravado).toContain("Capacidade mensal: Não informado");
+  });
+
+  it("motivo não comercial sem briefing mantém o resumo curto de antes", async () => {
+    await createRequestHumanTool(context).execute!({ ...baseInput, motivo: "reclamacao" as const }, {} as never);
+    expect(createHandoffEvent.mock.calls[0][1].resumo).toBe(baseInput.resumo);
+  });
+
+  it("falha ao ler a qualificação não derruba a transferência", async () => {
+    getQualificationByConversationId.mockRejectedValue(new Error("db"));
+    const result = await createRequestHumanTool(context).execute!({ ...baseInput, briefing }, {} as never);
+    expect(result).toContain("Handoff registrado");
+    expect(createHandoffEvent.mock.calls[0][1].resumo).toContain("Bem desejado: CG 160");
+  });
+
+  it("o aviso interno leva o resumo completo e a tarefa de contingência segue com o resumo curto", async () => {
+    await createRequestHumanTool(context).execute!({ ...baseInput, briefing }, {} as never);
+    // sem responsável nem telefone configurado: tarefa de contingência usa o resumo curto
+    expect(createTaskWithDedup).toHaveBeenCalledWith({}, expect.objectContaining({ description: expect.stringContaining(baseInput.resumo) }));
+    const desc = createTaskWithDedup.mock.calls[0][1].description as string;
+    expect(desc).not.toContain("Bem desejado");
+  });
+
+  it("com telefone de aviso, a mensagem interna leva o resumo completo", async () => {
+    getOrganizationById.mockResolvedValue({ id: "org-1", settings: { handoff_notification_phone: "5511999990001" } });
+    await createRequestHumanTool(context).execute!({ ...baseInput, briefing }, {} as never);
+    expect(addToSendQueue.mock.calls[0][1].content).toContain("Bem desejado: CG 160");
   });
 });
