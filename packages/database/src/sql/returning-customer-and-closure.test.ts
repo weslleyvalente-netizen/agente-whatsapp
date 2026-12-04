@@ -11,6 +11,8 @@ beforeEach(async () => {
   ({ db, q } = await setupHandoffDb());
 });
 
+// "Hoje" no banco = data de São Paulo, a mesma que as funções de produção usam (now() AT TIME ZONE 'America/Sao_Paulo').
+// current_date seria a data em UTC e, entre 00:00 e 03:00 UTC, já é o dia seguinte em São Paulo (teste falhava nessa janela).
 const RC_WRITE = { ...ALL_ON, returning_customer_card_enabled: true, returning_customer_card_mode: "write", no_reply_closure_enabled: true,
   no_reply_closure_started_at: "2026-11-01T00:00:00Z" };
 
@@ -63,7 +65,7 @@ describe("identidade do contato (telefone e @lid)", () => {
     const real = await contact(org, "5562991112222", { lid: "556@lid" });
     await closedOpp(org, real, "lost", reps["Marina"].userId);
     const lid = await contact(org, "556@lid");
-    await q("insert into public.tasks(organization_id,contact_id,assignee_type,assignee_id,type,due_date,created_by_type) values ($1,$2,'human',$3,'vehicle_followup',current_date,'ai')", [org, lid, reps["Marina"].userId]);
+    await q("insert into public.tasks(organization_id,contact_id,assignee_type,assignee_id,type,due_date,created_by_type) values ($1,$2,'human',$3,'vehicle_followup',(now() at time zone 'America/Sao_Paulo')::date,'ai')", [org, lid, reps["Marina"].userId]);
     expect(await q("select 1 from public.opportunities where contact_id=$1", [lid])).toHaveLength(0);
   });
 });
@@ -75,8 +77,8 @@ describe("open_returning_customer_opportunity", () => {
     const c = await contact(org, "5562997779344", { lead_origin: { source: "meta_ads" } });
     const conv = await conversation(org, c, marina);
     const prev = await closedOpp(org, c, "lost", marina, "financing");
-    const task = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,assignee_id,type,due_date,created_by_type) values ($1,$2,$3,'ai',null,'financing_followup',current_date,'ai') returning id", [org, c, conv]))[0].id;
-    const adminTask = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'ai','other',current_date,'ai') returning id", [org, c, conv]))[0].id;
+    const task = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,assignee_id,type,due_date,created_by_type) values ($1,$2,$3,'ai',null,'financing_followup',(now() at time zone 'America/Sao_Paulo')::date,'ai') returning id", [org, c, conv]))[0].id;
+    const adminTask = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'ai','other',(now() at time zone 'America/Sao_Paulo')::date,'ai') returning id", [org, c, conv]))[0].id;
     const d = await decision(org, c, conv, prev, { operation: "financing" });
     const id = await open(d);
     expect(id).not.toBeNull();
@@ -232,8 +234,8 @@ describe("encerramento sem resposta", () => {
     const { org } = await seedWorld(db, RC_WRITE);
     const { c, conv } = await silentLead(org);
     const opp = (await q("insert into public.opportunities(organization_id,contact_id,status,stage,operation,initial_operation,created_at) values ($1,$2,'open','qualification','vehicle_sale','vehicle_sale',$3) returning id", [org, c, daysAgo(10)]))[0].id;
-    const aiTask = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'human','customer_unresponsive',current_date,'ai') returning id", [org, c, conv]))[0].id;
-    const sellerTask = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'human','customer_unresponsive',current_date,'human') returning id", [org, c, conv]))[0].id;
+    const aiTask = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'human','customer_unresponsive',(now() at time zone 'America/Sao_Paulo')::date,'ai') returning id", [org, c, conv]))[0].id;
+    const sellerTask = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'human','customer_unresponsive',(now() at time zone 'America/Sao_Paulo')::date,'human') returning id", [org, c, conv]))[0].id;
     const [pending] = await msg(org, conv, "agent", NOW.toISOString(), "Vou encerrar por aqui", { no_reply_closure: { followup_days: 4, opportunity_id: opp } }, null);
     expect((await q("select public.apply_no_reply_closure($1) as n", [pending.id]))[0].n).toBe(0); // sem confirmação
     expect((await q("select status from public.opportunities where id=$1", [opp]))[0].status).toBe("open");
@@ -351,10 +353,10 @@ describe("revisão 25/11 — cliente que volta", () => {
     const { org, reps } = await seedWorld(db, RC_WRITE);
     const c = await contact(org, "5562990005555");
     const conv = await conversation(org, c);
-    const old = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type,created_at) values ($1,$2,$3,'ai','proposal_followup',current_date,'ai',now()-interval '10 days') returning id", [org, c, conv]))[0].id;
+    const old = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type,created_at) values ($1,$2,$3,'ai','proposal_followup',(now() at time zone 'America/Sao_Paulo')::date,'ai',now()-interval '10 days') returning id", [org, c, conv]))[0].id;
     const prev = await closedOpp(org, c, "lost", reps["Marina"].userId);
     await q("insert into public.opportunity_events(organization_id,opportunity_id,event_type,evidence,changed_by_type,created_at) values ($1,$2,'lost','x','human',now()-interval '5 days')", [org, prev]);
-    const fresh = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'ai','proposal_followup',current_date,'ai') returning id", [org, c, conv]))[0].id;
+    const fresh = (await q("insert into public.tasks(organization_id,contact_id,conversation_id,assignee_type,type,due_date,created_by_type) values ($1,$2,$3,'ai','proposal_followup',(now() at time zone 'America/Sao_Paulo')::date,'ai') returning id", [org, c, conv]))[0].id;
     const id = await open(await decision(org, c, conv, prev));
     expect((await q("select opportunity_id from public.tasks where id=$1", [old]))[0].opportunity_id).toBeNull();
     expect((await q("select opportunity_id from public.tasks where id=$1", [fresh]))[0].opportunity_id).toBe(id);
