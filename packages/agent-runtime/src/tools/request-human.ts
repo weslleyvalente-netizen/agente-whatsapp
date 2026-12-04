@@ -15,6 +15,7 @@ import {
   getActiveAssignmentRepUserId,
   hasOpenDistributionException,
   recordDistributionError,
+  getQualificationByConversationId,
 } from "@aula-agente/database";
 import { buildHandoffTaskRefresh } from "../handoff-task-refresh.js";
 import { safeDistribute } from "../handoff-distribution.js";
@@ -23,6 +24,10 @@ import {
   HANDOFF_MOTIVOS,
   HANDOFF_MOTIVO_LABELS,
   HANDOFF_URGENCIAS,
+  handoffBriefingSchema,
+  formatHandoffBriefing,
+  fillBriefingFromQualification,
+  type HandoffBriefing,
   isWithinBusinessHours,
   toISODateInTimeZone,
 } from "@aula-agente/shared";
@@ -143,6 +148,28 @@ async function resolveDistributedAssignee(
   }
 }
 
+// Motivos comerciais: o vendedor recebe SEMPRE o resumo estruturado (mesmo que a IA esqueça de preenchê-lo, sai com o que
+// já foi registrado na conversa e "Não informado" no resto). Nos demais motivos só quando a IA o enviar.
+const COMMERCIAL_HANDOFF_MOTIVOS: ReadonlyArray<(typeof HANDOFF_MOTIVOS)[number]> = ["cliente_pediu", "negociacao_valor", "proposta_pronta"];
+
+/** Nunca lança: qualquer falha na leitura da qualificação cai no que a IA informou (ou no resumo curto). */
+async function buildHandoffSummaryText(
+  db: ReturnType<typeof getAdminClient>,
+  conversationId: string,
+  motivo: (typeof HANDOFF_MOTIVOS)[number],
+  resumo: string,
+  briefing: HandoffBriefing | undefined
+): Promise<string> {
+  if (!briefing && !COMMERCIAL_HANDOFF_MOTIVOS.includes(motivo)) return resumo;
+  try {
+    const qualification = await getQualificationByConversationId(db, conversationId).catch(() => null);
+    return formatHandoffBriefing(fillBriefingFromQualification(briefing ?? {}, qualification), resumo);
+  } catch (err) {
+    console.error("requestHuman tool: failed to build the structured handoff summary (using the short summary):", err);
+    return resumo;
+  }
+}
+
 export function createRequestHumanTool(context: RequestHumanToolContext): Tool {
   return tool({
     description:
@@ -151,8 +178,11 @@ export function createRequestHumanTool(context: RequestHumanToolContext): Tool {
       motivo: z.enum(HANDOFF_MOTIVOS).describe("Motivo do handoff, o que melhor descreve a situação"),
       resumo: z.string().describe("Resumo curto (até 3 linhas) da situação para quem for atender"),
       urgencia: z.enum(HANDOFF_URGENCIAS).default("normal"),
+      briefing: handoffBriefingSchema.optional().describe(
+        "Resumo estruturado para o vendedor continuar sem repetir perguntas. Preencha só o que o cliente disse; deixe em branco o que não souber (nunca presuma)."
+      ),
     }),
-    execute: async ({ motivo, resumo, urgencia }) => {
+    execute: async ({ motivo, resumo, urgencia, briefing }) => {
       try {
         const db = getAdminClient();
         const org = await getOrganizationById(db, context.organizationId);
@@ -181,12 +211,13 @@ export function createRequestHumanTool(context: RequestHumanToolContext): Tool {
           ...(mode === "off" && assigneeId ? { assigned_to: assigneeId } : {}),
         });
 
+        const resumoCompleto = await buildHandoffSummaryText(db, context.conversationId, motivo, resumo, briefing);
         const handoffEvent = await createHandoffEvent(db, {
           organization_id: context.organizationId,
           conversation_id: context.conversationId,
           trigger_type: "request_human",
           motivo,
-          resumo,
+          resumo: resumoCompleto,
           urgencia,
           criado_por: "ia",
         });
@@ -216,7 +247,7 @@ export function createRequestHumanTool(context: RequestHumanToolContext): Tool {
               messageId: `handoff-notify-${Date.now()}`,
               instanceId: context.instanceId,
               phone: notifyPhone,
-              content: `Handoff (${motivo}, urgência ${urgencia}): ${resumo}`,
+              content: `Handoff (${motivo}, urgência ${urgencia}): ${resumoCompleto}`,
               organizationId: context.organizationId,
             });
           } catch (err) {

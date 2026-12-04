@@ -63,7 +63,7 @@ export function HandoffSummaryPanel({ conversationId }: HandoffSummaryPanelProps
           {handoff.urgencia && handoff.urgencia !== "normal" ? ` · urgência ${handoff.urgencia}` : ""}
         </p>
       )}
-      {handoff.resumo && <p className="mt-1 text-sm text-muted-foreground">{handoff.resumo}</p>}
+      {handoff.resumo && <p className="mt-1 whitespace-pre-line text-sm text-muted-foreground">{handoff.resumo}</p>}
     </div>
   );
 }
