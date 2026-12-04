@@ -1,0 +1,105 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import {
+  SWEEP_NAMES,
+  parseDisabledSweeps,
+  isSweepDisabled,
+  announceSweepSwitch,
+  runUnlessDisabled,
+  resetSweepSwitchLogThrottle,
+} from "./sweep-switch.js";
+
+const quietLog = () => ({ log: vi.fn(), warn: vi.fn(), error: vi.fn() });
+
+describe("parseDisabledSweeps", () => {
+  it("variável ausente ou vazia não desliga nada", () => {
+    expect(parseDisabledSweeps(undefined)).toEqual({ disabled: [], unknown: [] });
+    expect(parseDisabledSweeps("")).toEqual({ disabled: [], unknown: [] });
+    expect(parseDisabledSweeps("  , ; ")).toEqual({ disabled: [], unknown: [] });
+  });
+
+  it("aceita lista separada por vírgula, espaço ou ponto e vírgula, sem diferenciar maiúsculas", () => {
+    const r = parseDisabledSweeps(" Stale-Conversation-Followup, lead-sla;customer-nudge ");
+    expect(r.disabled.sort()).toEqual(["customer-nudge", "lead-sla", "stale-conversation-followup"]);
+    expect(r.unknown).toEqual([]);
+  });
+
+  it("'all' e 'todas' desligam todas as rotinas conhecidas", () => {
+    expect(parseDisabledSweeps("all").disabled).toEqual([...SWEEP_NAMES]);
+    expect(parseDisabledSweeps("todas").disabled).toEqual([...SWEEP_NAMES]);
+  });
+
+  it("nome errado vai para unknown e NÃO desliga nada (mas as válidas continuam desligadas)", () => {
+    const r = parseDisabledSweeps("stale-conversation-follow-up,lead-sla");
+    expect(r.disabled).toEqual(["lead-sla"]);
+    expect(r.unknown).toEqual(["stale-conversation-follow-up"]);
+  });
+
+  it("duplicatas não repetem", () => {
+    expect(parseDisabledSweeps("lead-sla,lead-sla").disabled).toEqual(["lead-sla"]);
+  });
+
+  it("nunca inclui rotinas de recebimento, resposta ou envio", () => {
+    for (const bad of ["process-message", "send-message", "webhook", "process-document"]) {
+      expect((SWEEP_NAMES as readonly string[]).includes(bad)).toBe(false);
+    }
+  });
+});
+
+describe("isSweepDisabled", () => {
+  it("lê do ambiente informado", () => {
+    expect(isSweepDisabled("customer-nudge", { DISABLED_SWEEPS: "customer-nudge" })).toBe(true);
+    expect(isSweepDisabled("lead-sla", { DISABLED_SWEEPS: "customer-nudge" })).toBe(false);
+    expect(isSweepDisabled("lead-sla", {})).toBe(false);
+  });
+});
+
+describe("announceSweepSwitch", () => {
+  it("avisa as desligadas (warn) e os nomes desconhecidos (error)", () => {
+    const log = quietLog();
+    const st = announceSweepSwitch("worker", log, { DISABLED_SWEEPS: "lead-sla,typo-x" });
+    expect(st.disabled).toEqual(["lead-sla"]);
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    expect(log.error).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(log.error.mock.calls[0])).toContain("typo-x");
+  });
+
+  it("sem variável não escreve nada", () => {
+    const log = quietLog();
+    announceSweepSwitch("worker", log, {});
+    expect(log.warn).not.toHaveBeenCalled();
+    expect(log.error).not.toHaveBeenCalled();
+  });
+});
+
+describe("runUnlessDisabled", () => {
+  beforeEach(() => resetSweepSwitchLogThrottle());
+
+  it("roda a função quando a rotina está ligada", async () => {
+    const fn = vi.fn().mockResolvedValue(42);
+    const r = await runUnlessDisabled("lead-sla", fn, { env: {}, log: quietLog() });
+    expect(r).toEqual({ ran: true, value: 42 });
+    expect(fn).toHaveBeenCalledTimes(1);
+  });
+
+  it("NÃO chama a função quando desligada (nenhum acesso a banco/Redis)", async () => {
+    const fn = vi.fn();
+    const r = await runUnlessDisabled("lead-sla", fn, { env: { DISABLED_SWEEPS: "lead-sla" }, log: quietLog() });
+    expect(r).toEqual({ ran: false });
+    expect(fn).not.toHaveBeenCalled();
+  });
+
+  it("limita o aviso de 'pulada' a 1 a cada 30 min por rotina", async () => {
+    const log = quietLog();
+    let t = 1_000_000;
+    const env = { DISABLED_SWEEPS: "lead-sla" };
+    await runUnlessDisabled("lead-sla", vi.fn(), { env, log, now: () => t });
+    await runUnlessDisabled("lead-sla", vi.fn(), { env, log, now: () => (t += 60_000) });
+    expect(log.warn).toHaveBeenCalledTimes(1);
+    await runUnlessDisabled("lead-sla", vi.fn(), { env, log, now: () => (t += 31 * 60_000) });
+    expect(log.warn).toHaveBeenCalledTimes(2);
+  });
+
+  it("propaga o erro da função quando ligada", async () => {
+    await expect(runUnlessDisabled("lead-sla", async () => { throw new Error("boom"); }, { env: {}, log: quietLog() })).rejects.toThrow("boom");
+  });
+});

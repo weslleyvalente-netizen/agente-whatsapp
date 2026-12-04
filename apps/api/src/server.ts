@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { announceSweepSwitch } from "@aula-agente/shared";
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import { invalidateSalesWorkspaceCacheOnWrite } from "./services/sales-workspace.service.js";
@@ -103,6 +104,7 @@ const start = async () => {
   const port = parseInt(process.env.API_PORT || "3001", 10);
   await server.listen({ port, host: "0.0.0.0" });
   server.log.info(`API server running on port ${port}`);
+  announceSweepSwitch("api", server.log);
   // Alerta de silêncio: setInterval no próprio processo da API, sem fila (independe do Redis).
   startHealthMonitor(server.log);
   // Rede de segurança contra o WhatsApp "conectado mas surdo": reenvia o que a Evolution guardou e o CRM não recebeu (chave desligada por padrão).
