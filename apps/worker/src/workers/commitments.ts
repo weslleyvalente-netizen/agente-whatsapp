@@ -13,6 +13,7 @@ import {
   type BusinessCalendar,
 } from "@aula-agente/shared";
 import { getCommitmentsQueue, getRedisConnection } from "@aula-agente/queue";
+import { runUnlessDisabled } from "@aula-agente/shared";
 import {
   createCommitmentTask, getAdminClient, getOpenOpportunityForContact, getOpportunityStatuses, getProposalStageEventBetween, discardStageProposalFollowups, insertProposalFollowup, latestProposalFollowupBetween,
   insertSellerCommitment, listCommitmentsOrganizations, listMessagesAfter, listOpenSellerCommitments, listRecentSellerMessages,
@@ -376,7 +377,7 @@ export function buildCommitmentsDeps(db: SupabaseClient = getAdminClient()): Com
 export function startCommitmentsWorker() {
   const state = createCommitmentsState();
   const worker = new Worker(QUEUE_NAMES.COMMITMENTS, async () => {
-    await runCommitments(buildCommitmentsDeps(), new Date(), state);
+    await runUnlessDisabled("commitments", () => runCommitments(buildCommitmentsDeps(), new Date(), state));
   }, { connection: getRedisConnection(), concurrency: 1 });
   getCommitmentsQueue().upsertJobScheduler("commitments-scheduler", { every: COMMITMENTS_RUN_EVERY_MS }, { name: "run-commitments" });
   worker.on("failed", (job, err) => console.error(`Commitments job ${job?.id} failed:`, err.message));

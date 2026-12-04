@@ -1,3 +1,4 @@
+import { runUnlessDisabled } from "@aula-agente/shared";
 import type { FastifyInstance } from "fastify";
 import { getAdminClient, getAllOrganizations, getOrganizationById } from "@aula-agente/database";
 import { reconcileRecentMessages } from "../routes/admin/recover-messages.js";
@@ -47,7 +48,7 @@ export function startAutoRecover(app: FastifyInstance, log: AutoRecoverLog = con
   const tick = () => {
     if (busy) return;
     busy = true;
-    runAutoRecoverOnce(app, log).catch((err) => log.error({ errName: (err as Error)?.name }, "auto-recover: tick failed")).finally(() => { busy = false; });
+    runUnlessDisabled("auto-recover", () => runAutoRecoverOnce(app, log)).catch((err) => log.error({ errName: (err as Error)?.name }, "auto-recover: tick failed")).finally(() => { busy = false; });
   };
   // Primeira passada 60 s após o boot, depois a cada 5 min.
   setTimeout(tick, 60_000).unref();

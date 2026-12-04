@@ -1,5 +1,5 @@
 import { Worker, type Job } from "bullmq";
-import { QUEUE_NAMES, HUMAN_TAKEOVER_TIMEOUT_MS } from "@aula-agente/shared";
+import { QUEUE_NAMES, HUMAN_TAKEOVER_TIMEOUT_MS, runUnlessDisabled } from "@aula-agente/shared";
 import type { TakeoverTimeoutJobData } from "@aula-agente/queue";
 import { getRedisConnection, getTakeoverTimeoutQueue } from "@aula-agente/queue";
 import { getAdminClient, getExpiredTakeovers, updateConversation } from "@aula-agente/database";
@@ -7,7 +7,7 @@ import { getAdminClient, getExpiredTakeovers, updateConversation } from "@aula-a
 export function startTakeoverTimeoutWorker() {
   const worker = new Worker<TakeoverTimeoutJobData>(
     QUEUE_NAMES.TAKEOVER_TIMEOUT,
-    async (_job: Job) => {
+    async (_job: Job) => { await runUnlessDisabled("takeover-timeout", async () => {
       const db = getAdminClient();
       const expired = await getExpiredTakeovers(db, HUMAN_TAKEOVER_TIMEOUT_MS);
 
@@ -22,7 +22,7 @@ export function startTakeoverTimeoutWorker() {
       if (expired.length > 0) {
         console.log(`Released ${expired.length} expired takeovers`);
       }
-    },
+    }); },
     {
       connection: getRedisConnection(),
       concurrency: 1,

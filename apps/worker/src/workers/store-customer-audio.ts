@@ -9,6 +9,7 @@ import {
 import { getAdminClient } from "@aula-agente/database";
 import { runCustomerAudioRetention, storeCustomerAudio } from "../lib/customer-audio.js";
 
+import { runUnlessDisabled } from "@aula-agente/shared";
 const RETENTION_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /** Captura do áudio do cliente. Lança em falha para o BullMQ repetir (attempts/backoff da fila). */
@@ -37,10 +38,10 @@ export function startStoreCustomerAudioWorker() {
 export function startCustomerAudioRetentionWorker() {
   const worker = new Worker<CustomerAudioRetentionJobData>(
     QUEUE_NAMES.CUSTOMER_AUDIO_RETENTION,
-    async () => {
+    async () => { await runUnlessDisabled("customer-audio-retention", async () => {
       const { deleted } = await runCustomerAudioRetention(getAdminClient());
       if (deleted > 0) console.log(`Customer audio retention: ${deleted} áudio(s) apagado(s)`);
-    },
+    }); },
     { connection: getRedisConnection(), concurrency: 1 }
   );
   getCustomerAudioRetentionQueue().upsertJobScheduler(

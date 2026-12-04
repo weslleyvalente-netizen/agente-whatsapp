@@ -13,6 +13,7 @@ import {
 import { acquireConversationLock, releaseConversationLock } from "../lib/lock.js";
 import { decideSweepAction, ESCALATE_OWNER_AFTER_MS, isClosingAcknowledgement, MAX_AGE_MS, type SkipReason, type SweepFacts } from "../lib/unanswered-sweep.js";
 
+import { runUnlessDisabled } from "@aula-agente/shared";
 const SWEEP_EVERY_MS = 5 * 60_000;
 const KEY_TTL_SEC = 24 * 60 * 60;
 export const MAX_RETRIES_PER_SWEEP = 10;
@@ -394,11 +395,11 @@ export function buildRealDeps(): SweepDeps {
 }
 
 export function startUnansweredLeadSweepWorker() {
-  const worker = new Worker(QUEUE_NAMES.UNANSWERED_LEAD_SWEEP, async () => {
+  const worker = new Worker(QUEUE_NAMES.UNANSWERED_LEAD_SWEEP, async () => { await runUnlessDisabled("unanswered-lead-sweep", async () => {
     await runUnansweredLeadSweep(buildRealDeps());
     // Rede de segurança das falhas definitivas de envio sem aviso/tarefa (só orgs com as duas flags; sem flag = nenhuma consulta de mensagens).
     try { await reconcileUnreportedSendFailures(getAdminClient()); } catch (err) { console.error("send-failure reconcile failed:", (err as Error)?.message); }
-  }, { connection: getRedisConnection(), concurrency: 1 });
+  }); }, { connection: getRedisConnection(), concurrency: 1 });
   getUnansweredLeadSweepQueue().upsertJobScheduler("unanswered-lead-sweep-scheduler", { every: SWEEP_EVERY_MS }, { name: "sweep-unanswered-leads" });
   worker.on("failed", (job, err) => console.error(`Unanswered-lead-sweep job ${job?.id} failed:`, err.message));
   console.log("Unanswered-lead-sweep worker started (runs every 5 min)");

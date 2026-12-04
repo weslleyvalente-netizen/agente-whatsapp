@@ -2,6 +2,7 @@ import { Worker } from "bullmq";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { QUEUE_NAMES } from "@aula-agente/shared";
 import { getPushNotificationsQueue, getRedisConnection } from "@aula-agente/queue";
+import { runUnlessDisabled } from "@aula-agente/shared";
 import {
   claimPushDedupe, deletePushSubscriptionsForUser, getAdminClient, isPushConfigured, listCurrentMemberIds,
   listCustomerMessageCandidates, listExceptionCandidates, listExceptionPushOrganizationIds, listNewAssignmentCandidates, listPushEnabledOrganizationIds, listSlaBreachCandidates, listSlaEscalationOrganizationIds, listSlaRiskCandidates,
@@ -117,10 +118,10 @@ export async function runPushSweep(db: SupabaseClient, cursor: PushCursor, now =
 
 export function startPushNotificationsWorker() {
   const cursor = createPushCursor();
-  const worker = new Worker(QUEUE_NAMES.PUSH_NOTIFICATIONS, async () => {
+  const worker = new Worker(QUEUE_NAMES.PUSH_NOTIFICATIONS, async () => { await runUnlessDisabled("push-notifications", async () => {
     const result = await runPushSweep(getAdminClient(), cursor);
     if (result.sent) console.log(`Push: ${result.sent} notificação(ões) enviada(s)`);
-  }, { connection: getRedisConnection(), concurrency: 1 });
+  }); }, { connection: getRedisConnection(), concurrency: 1 });
   getPushNotificationsQueue().upsertJobScheduler("push-notifications-scheduler", { every: SWEEP_EVERY_MS }, { name: "sweep-push" });
   worker.on("failed", (job, err) => console.error(`Push job ${job?.id} failed:`, err.message));
   console.log("Push-notifications worker started (runs every 30 s)");
