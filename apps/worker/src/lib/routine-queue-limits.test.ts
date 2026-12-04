@@ -12,6 +12,7 @@ vi.mock("bullmq", () => ({
 vi.mock("ioredis", () => ({ Redis: class {} }));
 
 import * as queues from "@aula-agente/queue";
+import { QUEUE_NAMES } from "@aula-agente/shared";
 
 const { ROUTINE_QUEUE_NAMES, ROUTINE_QUEUE_JOB_OPTIONS } = queues;
 
@@ -27,9 +28,26 @@ const ROUTINE_GETTERS = [
   queues.getChatMediaRetentionQueue,
 ];
 
+// Filas que NÃO são de rotina (têm limite próprio e opções específicas).
+const NON_ROUTINE_QUEUES = [
+  "process-message",
+  "send-message",
+  "process-document",
+  "store-customer-audio",
+  "store-chat-media",
+  "fetch-profile-picture",
+];
+
 describe("filas de rotina têm limite de jobs concluídos/falhos", () => {
   it("cobre exatamente as 9 filas de rotina", () => {
     expect(ROUTINE_GETTERS).toHaveLength(ROUTINE_QUEUE_NAMES.length);
+  });
+
+  it("toda fila declarada em QUEUE_NAMES é de rotina (com limite) ou está na lista explícita de não-rotina", () => {
+    // Uma fila nova em QUEUE_NAMES obriga a classificá-la aqui: evita fila de rotina sem limite.
+    const all = Object.values(QUEUE_NAMES) as string[];
+    const classified = [...ROUTINE_QUEUE_NAMES, ...NON_ROUTINE_QUEUES] as string[];
+    expect([...all].sort()).toEqual([...classified].sort());
   });
 
   it("toda fila de rotina é criada com removeOnComplete/removeOnFail por contagem", () => {
