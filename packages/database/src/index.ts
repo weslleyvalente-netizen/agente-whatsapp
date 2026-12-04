@@ -1,5 +1,6 @@
 export { createSupabaseClient } from "./client.js";
 export { getAdminClient, type SupabaseClient } from "./admin.js";
+export { runWithRoutine, recordDbCall, instrumentedFetch, classifyRequest, getRoutineMetricsSnapshot, drainRoutineMetricsWindow, startRoutineMetricsReporter, type RoutineSnapshot } from "./routine-metrics.js";
 export * from "./queries/index.js";
 export { decryptCpf } from "./crypto/cpf.js";
 export { CredProMockAdapter, lastBusinessDay, requeryDate, canRequery, saoPauloDate } from './financing/policy.js';
