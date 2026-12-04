@@ -144,3 +144,58 @@ describe("o monitoramento não gera carga própria", () => {
     expect(await f(`${U}/rest/v1/x`)).toBe(res);
   });
 });
+
+describe("rotina em andamento e entradas do fetch", () => {
+  it("uma rotina longa já aparece na janela ENQUANTE roda (antes de terminar)", async () => {
+    const f = instrumentedFetch(okFetch());
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    const running = runWithRoutine("auto-recover", async () => {
+      await f(`${U}/rest/v1/messages`);
+      await f(`${U}/rest/v1/messages`);
+      await gate;
+    }, quiet());
+    await new Promise((r) => setTimeout(r, 10));
+    const mid = getRoutineMetricsSnapshot().find((x) => x.routine === "auto-recover")!;
+    expect(mid.calls).toBe(2);
+    expect(mid.runs).toBe(0);
+    release();
+    await running;
+    const end = getRoutineMetricsSnapshot().find((x) => x.routine === "auto-recover")!;
+    expect(end.calls).toBe(2);
+    expect(end.runs).toBe(1);
+  });
+
+  it("o alerta de execução pesada dispara UMA vez, no meio da execução (sem esperar terminar nem repetir)", async () => {
+    process.env.ROUTINE_DB_CALLS_WARN = "3";
+    const log = quiet();
+    const f = instrumentedFetch(okFetch());
+    await runWithRoutine("lead-sla", async () => { for (let i = 0; i < 6; i++) await f(`${U}/rest/v1/tasks`); }, log);
+    const heavy = log.warn.mock.calls.filter((c) => (c[0] as { event?: string })?.event === "routine_db_heavy");
+    expect(heavy).toHaveLength(1);
+  });
+
+  it("aceita objeto Request como entrada e repassa o AbortSignal sem alterar", async () => {
+    const base = vi.fn(async (_i: unknown, _init?: RequestInit) => new Response("[]", { status: 200 }));
+    const f = instrumentedFetch(base as unknown as typeof fetch);
+    const ac = new AbortController();
+    await runWithRoutine("commitments", async () => { await f(new Request(`${U}/rest/v1/rpc/x?y=1`, { method: "POST" }), { signal: ac.signal }); }, quiet());
+    expect(base.mock.calls[0][1]?.signal).toBe(ac.signal);
+    const r = getRoutineMetricsSnapshot().find((x) => x.routine === "commitments")!;
+    expect(r.top[0].target).toBe("POST rpc:x");
+  });
+
+  it("no worker (console) o resumo sai em UMA linha com JSON", () => {
+    vi.useFakeTimers();
+    const out = vi.spyOn(console, "log").mockImplementation(() => {});
+    const t = startRoutineMetricsReporter("worker", console, 1000);
+    return runWithRoutine("lead-sla", async () => { await instrumentedFetch(okFetch())(`${U}/rest/v1/tasks`); }, quiet()).then(() => {
+      vi.advanceTimersByTime(1000);
+      clearInterval(t);
+      const call = out.mock.calls.find((c) => String(c[0]).includes("banco por rotina"));
+      expect(call).toBeTruthy();
+      expect(JSON.parse(call![1] as string).event).toBe("routine_db_rollup");
+      out.mockRestore();
+    });
+  });
+});

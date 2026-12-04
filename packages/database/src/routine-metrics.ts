@@ -9,6 +9,13 @@ import { AsyncLocalStorage } from "node:async_hooks";
 //        (3) getRoutineMetricsSnapshot() para quem quiser expor numa rota de saúde.
 // Chamadas fora de qualquer rotina ficam em "unattributed" (ex.: resposta da MarIAna, rotas da API).
 // Zero mudança de comportamento: só mede; não escreve em banco e não lança erro.
+// Leitura dos números: `db_ms` é a latência vista pelo cliente até chegar a resposta, somada entre chamadas concorrentes
+// (pode passar do tempo real e sobe para todos quando o banco está lento). `share_db_ms_pct` é, portanto, proporção de
+// LATÊNCIA, não de CPU/IO do banco. `errors` inclui 4xx esperados (ex.: 406 de .single() sem linha, 409).
+// As chamadas entram na janela ao vivo; o alerta de execução pesada dispara UMA vez, no meio da execução.
+// Limitações: chamadas disparadas sem await que terminam depois da rotina caem em "unattributed"; monitores da API que
+// não passam por runUnlessDisabled (evolution-monitor, silent-connection-alert, provider-health-monitor) e os jobs
+// BullMQ de recebimento/envio também aparecem em "unattributed".
 
 export const UNATTRIBUTED = "unattributed";
 const MAX_TARGETS_PER_ROUTINE = 40;
@@ -23,7 +30,7 @@ interface RoutineStat {
   maxRunDbMs: number;
   targets: Map<string, TargetStat>;
 }
-interface RunCtx { routine: string; calls: number; dbMs: number; errors: number; targets: Map<string, TargetStat> }
+interface RunCtx { routine: string; calls: number; dbMs: number; errors: number; targets: Map<string, TargetStat>; log: Log; alerted: boolean }
 
 const als = new AsyncLocalStorage<RunCtx>();
 let windowStats = new Map<string, RoutineStat>();
@@ -70,16 +77,22 @@ export function classifyRequest(url: string, method = "GET"): string {
 export function recordDbCall(target: string, ms: number, ok: boolean): void {
   try {
     const ctx = als.getStore();
-    if (ctx) {
-      // dentro de rotina: soma na execução; entra nos totais quando a execução termina
-      ctx.calls += 1; ctx.dbMs += ms; if (!ok) ctx.errors += 1;
-      bump(ctx.targets, target, ms);
-      return;
-    }
+    const routine = ctx ? ctx.routine : UNATTRIBUTED;
+    // Soma JÁ na janela e no acumulado (assim uma rotina longa ou travada aparece no resumo enquanto roda).
     for (const map of [windowStats, sinceBoot]) {
-      const s = statFor(map, UNATTRIBUTED);
+      const s = statFor(map, routine);
       s.calls += 1; s.dbMs += ms; if (!ok) s.errors += 1;
       bump(s.targets, target, ms);
+    }
+    if (ctx) {
+      // totais da execução (para "execução mais pesada" e para o alerta, que dispara UMA vez, no meio da execução)
+      ctx.calls += 1; ctx.dbMs += ms; if (!ok) ctx.errors += 1;
+      bump(ctx.targets, target, ms);
+      if (!ctx.alerted && (ctx.calls >= envInt("ROUTINE_DB_CALLS_WARN", 1500) || ctx.dbMs >= envInt("ROUTINE_DB_MS_WARN", 30_000))) {
+        ctx.alerted = true;
+        emit(ctx.log, "warn", { event: "routine_db_heavy", routine: ctx.routine, calls: ctx.calls, db_ms: ctx.dbMs, errors: ctx.errors, top: topTargets(ctx.targets, 5) },
+          `rotina ${ctx.routine} já fez ${ctx.calls} chamadas ao banco (${ctx.dbMs} ms) numa única execução`);
+      }
     }
   } catch { /* métrica nunca derruba chamada */ }
 }
@@ -103,27 +116,27 @@ export function instrumentedFetch(base: typeof fetch = (...a) => fetch(...a)): t
 
 interface Log { warn(...a: unknown[]): void; info?(...a: unknown[]): void; log?(...a: unknown[]): void }
 
+/** No worker o log é o `console`: escreve uma linha só, com o objeto em JSON (fácil de filtrar por "routine_db_rollup"). */
+function emit(log: Log, level: "warn" | "info", obj: Record<string, unknown>, msg: string): void {
+  if (log === console) { (level === "warn" ? console.warn : console.log)(msg, JSON.stringify(obj)); return; }
+  (level === "info" ? (log.info ?? log.log ?? log.warn) : log.warn).call(log, obj, msg);
+}
+
 const envInt = (name: string, def: number) => { const n = Number(process.env[name]); return Number.isFinite(n) && n > 0 ? n : def; };
 
 /** Executa `fn` atribuindo todas as chamadas ao banco à rotina `routine`. Alerta se UMA execução for pesada. */
 export async function runWithRoutine<T>(routine: string, fn: () => Promise<T>, log: Log = console): Promise<T> {
-  const ctx: RunCtx = { routine, calls: 0, dbMs: 0, errors: 0, targets: new Map() };
+  const ctx: RunCtx = { routine, calls: 0, dbMs: 0, errors: 0, targets: new Map(), log, alerted: false };
   try {
     return await als.run(ctx, fn);
   } finally {
     try {
+      // as chamadas já foram somadas ao vivo; aqui só entram a contagem de execuções e os máximos por execução
       for (const map of [windowStats, sinceBoot]) {
         const s = statFor(map, routine);
-        s.runs += 1; s.calls += ctx.calls; s.dbMs += ctx.dbMs; s.errors += ctx.errors;
+        s.runs += 1;
         s.maxRunCalls = Math.max(s.maxRunCalls, ctx.calls);
         s.maxRunDbMs = Math.max(s.maxRunDbMs, ctx.dbMs);
-        for (const [k, v] of ctx.targets) { const e = entryFor(s.targets, k); e.calls += v.calls; e.ms += v.ms; }
-      }
-      const callsWarn = envInt("ROUTINE_DB_CALLS_WARN", 1500);
-      const msWarn = envInt("ROUTINE_DB_MS_WARN", 30_000);
-      if (ctx.calls >= callsWarn || ctx.dbMs >= msWarn) {
-        log.warn({ event: "routine_db_heavy", routine, calls: ctx.calls, db_ms: ctx.dbMs, errors: ctx.errors, top: topTargets(ctx.targets, 5) },
-          `rotina ${routine} fez ${ctx.calls} chamadas ao banco (${ctx.dbMs} ms) numa única execução`);
       }
     } catch { /* métrica nunca derruba rotina */ }
   }
@@ -172,7 +185,7 @@ export function startRoutineMetricsReporter(service: string, log: Log = console,
       const { windowMinutes, routines } = drainRoutineMetricsWindow();
       for (const r of routines) {
         if (r.calls === 0) continue;
-        (log.info ?? log.log ?? log.warn).call(log, { event: "routine_db_rollup", service, window_min: windowMinutes, ...r }, `banco por rotina (${service}): ${r.routine} ${r.calls} chamadas, ${r.db_ms} ms, ${r.share_db_ms_pct}% do tempo de banco`);
+        emit(log, "info", { event: "routine_db_rollup", service, window_min: windowMinutes, ...r }, `banco por rotina (${service}): ${r.routine} ${r.calls} chamadas, ${r.db_ms} ms, ${r.share_db_ms_pct}% do tempo de banco`);
       }
     } catch { /* idem */ }
   }, everyMs);
