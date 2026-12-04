@@ -50,6 +50,7 @@ import { runReturningCustomerCheck } from "./returning-customer.js";
 import { modelGenerate } from "../lib/returning-customer-intent.js";
 import { createModel } from "@aula-agente/agent-runtime";
 
+import { runUnlessDisabled } from "@aula-agente/shared";
 const CHECK_INTERVAL_MS = 15 * 60 * 1000;
 
 // A conversation silent for longer than this never enters the auto-followup
@@ -208,7 +209,7 @@ async function runBaselineTaskCheck(
 export function startStaleConversationFollowupWorker() {
   const worker = new Worker<StaleConversationFollowupJobData>(
     QUEUE_NAMES.STALE_CONVERSATION_FOLLOWUP,
-    async () => {
+    async () => { await runUnlessDisabled("stale-conversation-followup", async () => {
       const db = getAdminClient();
       const organizations = await getAllOrganizations(db);
       let sent = 0;
@@ -581,7 +582,7 @@ export function startStaleConversationFollowupWorker() {
           `LiberaCred resumption: created ${liberaCredCreated}, escalated ${liberaCredEscalated}, suggested-lost ${liberaCredSuggestedLost}`
         );
       }
-    },
+    }); },
     {
       connection: getRedisConnection(),
       concurrency: 1,

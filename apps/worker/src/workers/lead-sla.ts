@@ -2,6 +2,7 @@ import { Worker } from "bullmq";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { QUEUE_NAMES, type OrganizationSettings } from "@aula-agente/shared";
 import { getLeadSlaQueue, getRedisConnection } from "@aula-agente/queue";
+import { runUnlessDisabled } from "@aula-agente/shared";
 import {
   computeEscalationDueAt, computeSlaDueAt, ensureHandoffCards, escalateAlertAssignment, flagSlaAlerts, getAdminClient, getOrganizationById, listEscalationCandidates, listExpiredAssignments, redistributeAssignment, resolveAnsweredExceptions,
 } from "@aula-agente/database";
@@ -62,10 +63,10 @@ export async function runLeadSlaSweep(db: SupabaseClient, now = new Date()) {
 }
 
 export function startLeadSlaWorker() {
-  const worker = new Worker(QUEUE_NAMES.LEAD_SLA, async () => {
+  const worker = new Worker(QUEUE_NAMES.LEAD_SLA, async () => { await runUnlessDisabled("lead-sla", async () => {
     const result = await runLeadSlaSweep(getAdminClient());
     if (result.redistributed || result.alerted || result.escalated || result.cardsRepaired) console.log(`Lead SLA: ${result.redistributed} redistribuído(s), ${result.alerted} alerta(s) de atraso, ${result.escalated} escalado(s), ${result.cardsRepaired} card(s) reparado(s)`);
-  }, { connection: getRedisConnection(), concurrency: 1 });
+  }); }, { connection: getRedisConnection(), concurrency: 1 });
   getLeadSlaQueue().upsertJobScheduler("lead-sla-scheduler", { every: SWEEP_EVERY_MS }, { name: "sweep-lead-sla" });
   worker.on("failed", (job, err) => console.error(`Lead SLA job ${job?.id} failed:`, err.message));
   console.log("Lead-sla worker started (runs every 60 s)");

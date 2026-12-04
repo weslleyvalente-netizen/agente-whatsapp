@@ -9,6 +9,7 @@ import {
 import { getAdminClient, mergeMessageMetadata } from "@aula-agente/database";
 import { runChatMediaRetention, storeChatMedia } from "../lib/chat-media.js";
 
+import { runUnlessDisabled } from "@aula-agente/shared";
 const RETENTION_EVERY_MS = 24 * 60 * 60 * 1000;
 
 /** Captura de imagem/vídeo/documento do cliente. Lança em falha para o BullMQ repetir (attempts/backoff da fila). */
@@ -42,10 +43,10 @@ export function startStoreChatMediaWorker() {
 export function startChatMediaRetentionWorker() {
   const worker = new Worker<ChatMediaRetentionJobData>(
     QUEUE_NAMES.CHAT_MEDIA_RETENTION,
-    async () => {
+    async () => { await runUnlessDisabled("chat-media-retention", async () => {
       const { deleted } = await runChatMediaRetention(getAdminClient());
       if (deleted > 0) console.log(`Chat media retention: ${deleted} arquivo(s) apagado(s)`);
-    },
+    }); },
     { connection: getRedisConnection(), concurrency: 1 }
   );
   getChatMediaRetentionQueue().upsertJobScheduler(

@@ -1,3 +1,4 @@
+import { runUnlessDisabled } from "@aula-agente/shared";
 import {
   buildExceptionAlertMessage, evaluateAlertReadiness, planExceptionAlerts, recipientEligibleStages, resolveBusinessCalendar,
   type AlertReadiness, type AlertReadinessFacts, type BusinessCalendar, type ExceptionAlertMessage, type ExceptionAlertStage, type ExceptionAlertsMode, type OrganizationSettings,
@@ -262,8 +263,8 @@ export function startExceptionAlertsWorker(): NodeJS.Timeout | null {
   const tick = () => {
     if (busy) return;
     busy = true;
-    runExceptionAlertsOnce(defaultExceptionAlertDeps())
-      .then(s => { if (s.sent || s.shadowed || s.skipped || s.released || s.unconfirmed || s.notReady || s.failed) console.log(`Exception alerts: ${s.sent} enviado(s), ${s.shadowed} em sombra, ${s.skipped} pulado(s), ${s.released} reserva(s) solta(s), ${s.unconfirmed} sem confirmação, ${s.notReady} org(s) sem prontidão, ${s.failed} falha(s)`); })
+    runUnlessDisabled("exception-alerts", () => runExceptionAlertsOnce(defaultExceptionAlertDeps()))
+      .then(r => { if (!r.ran) return; const s = r.value; if (s.sent || s.shadowed || s.skipped || s.released || s.unconfirmed || s.notReady || s.failed) console.log(`Exception alerts: ${s.sent} enviado(s), ${s.shadowed} em sombra, ${s.skipped} pulado(s), ${s.released} reserva(s) solta(s), ${s.unconfirmed} sem confirmação, ${s.notReady} org(s) sem prontidão, ${s.failed} falha(s)`); })
       .catch(err => console.error("Exception alerts tick failed:", (err as Error)?.name))
       .finally(() => { busy = false; });
   };

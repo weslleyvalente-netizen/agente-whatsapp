@@ -4,6 +4,7 @@ import {
   pickFunnelOpportunity, funnelConversationHref, resolveBusinessCalendar, toISODateInTimeZone, type BusinessCalendar,
 } from "@aula-agente/shared";
 import { getCustomerNudgeQueue, getRedisConnection } from "@aula-agente/queue";
+import { runUnlessDisabled } from "@aula-agente/shared";
 import {
   claimPushDedupe, completeNudgeTask, createTaskWithDedup, getAdminClient, getLastConversationMessage, getLastCustomerMessage, getMessageText, hasFrozenContact,
   hasPushSubscription, hasSellerMessageAfter, hasCustomerMessageAfter, isPushConfigured, listContactIdsWithOpenOpportunity, listCurrentMemberIds, listCustomerNudgeOrganizations,
@@ -303,7 +304,7 @@ export function buildRealDeps(db: SupabaseClient = getAdminClient(), overrides: 
 
 export function startCustomerNudgeWorker() {
   const worker = new Worker(QUEUE_NAMES.CUSTOMER_NUDGE, async () => {
-    await runCustomerNudge(buildRealDeps());
+    await runUnlessDisabled("customer-nudge", () => runCustomerNudge(buildRealDeps()));
   }, { connection: getRedisConnection(), concurrency: 1 });
   getCustomerNudgeQueue().upsertJobScheduler("customer-nudge-scheduler", { every: RUN_EVERY_MS }, { name: "run-customer-nudge" });
   worker.on("failed", (job, err) => console.error(`Customer-nudge job ${job?.id} failed:`, err.message));
