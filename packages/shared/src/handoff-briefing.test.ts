@@ -106,3 +106,41 @@ describe("fillBriefingFromQualification", () => {
     expect(out.valor_entrada_ou_lance).toBe("Entrada: R$ 3.000,00; lance: R$ 2.000,00");
   });
 });
+
+describe("revisão independente do PR #147", () => {
+  it("o corte em 300 caracteres nunca deixa meio emoji (par substituto solto)", () => {
+    const campo = "a".repeat(299) + "😀" + "b";
+    const txt = formatHandoffBriefing({ bem_desejado: campo }, "ok");
+    const linha = txt.split("\n").find((l) => l.startsWith("Bem desejado: "))!;
+    const valor = linha.slice("Bem desejado: ".length);
+    expect(Array.from(valor).length).toBeLessThanOrEqual(300);
+    // sem surrogate solto: re-codificar não altera o texto
+    expect(new TextDecoder().decode(new TextEncoder().encode(valor))).toBe(valor);
+    expect(/[\ud800-\udbff](?![\udc00-\udfff])/.test(valor)).toBe(false);
+  });
+
+  it.each(["Não sabe", "não sei ainda", "Não definiu", "sem informação do cliente", "Nenhuma", "não mencionou"])(
+    "variação de desconhecido '%s' vira Não informado e deixa a qualificação preencher",
+    (v) => {
+      expect(formatHandoffBriefing({ bem_desejado: v }, "ok")).toContain("Bem desejado: Não informado");
+      const out = fillBriefingFromQualification({ bem_desejado: v }, {
+        product_model: "CG 160", product_interest: null, usage_purpose: null, urgency: null,
+        down_payment_amount: null, bid_amount: null, target_installment_amount: null, attendance_type: null, next_action: null,
+      } as never);
+      expect(out.bem_desejado).toBe("CG 160");
+    }
+  );
+
+  it("valores zerados na qualificação não viram fato (R$ 0,00)", () => {
+    const out = fillBriefingFromQualification({}, {
+      product_model: null, product_interest: null, usage_purpose: null, urgency: null,
+      down_payment_amount: 0, bid_amount: 0, target_installment_amount: 0, attendance_type: null, next_action: null,
+    } as never);
+    expect(out.valor_entrada_ou_lance).toBeUndefined();
+    expect(out.capacidade_mensal).toBeUndefined();
+  });
+
+  it("texto do cliente com 'não' no meio não é confundido com vazio", () => {
+    expect(formatHandoffBriefing({ principal_objecao: "não quer pagar juros" }, "ok")).toContain("Principal objeção: não quer pagar juros");
+  });
+});

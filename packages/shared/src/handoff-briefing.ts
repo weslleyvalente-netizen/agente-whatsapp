@@ -33,7 +33,9 @@ export const handoffBriefingSchema = z.object({
 });
 export type HandoffBriefing = z.infer<typeof handoffBriefingSchema>;
 
-const EMPTY_MARKERS = new Set(["", "-", "--", "n/a", "na", "nao sei", "nao informado", "nao informou", "desconhecido", "indefinido", "?"]);
+const EMPTY_MARKERS = new Set(["", "-", "--", "n/a", "na", "nao sei", "nao informado", "nao informou", "desconhecido", "indefinido", "nenhum", "nenhuma", "?"]);
+// Variações de "não sei" / "sem informação" ("não sabe ainda", "não definiu", "sem informação do cliente"…).
+const EMPTY_PREFIX = /^(nao (sei|sabe|sabemos|definiu|definido|definida|mencionou|informou|informad[oa])\b|sem informacao\b)/;
 
 function normalize(s: string): string {
   return s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[.\s]+$/g, "").trim();
@@ -42,8 +44,11 @@ function normalize(s: string): string {
 function clean(value: unknown): string {
   if (typeof value !== "string") return NAO_INFORMADO;
   const oneLine = value.replace(/\s*[\r\n]+\s*/g, " ").replace(/\s{2,}/g, " ").trim();
-  if (EMPTY_MARKERS.has(normalize(oneLine))) return NAO_INFORMADO;
-  return oneLine.length > BRIEFING_FIELD_MAX ? oneLine.slice(0, BRIEFING_FIELD_MAX) : oneLine;
+  const norm = normalize(oneLine);
+  if (EMPTY_MARKERS.has(norm) || EMPTY_PREFIX.test(norm)) return NAO_INFORMADO;
+  // Corta por caractere (não por unidade UTF-16): nunca deixa metade de um emoji, que o Postgres recusaria e derrubaria o handoff.
+  const chars = Array.from(oneLine);
+  return chars.length > BRIEFING_FIELD_MAX ? chars.slice(0, BRIEFING_FIELD_MAX).join("").trimEnd() : oneLine;
 }
 
 /** Texto final gravado em handoff_events.resumo. Sem briefing: devolve o resumo curto como antes. */
@@ -87,11 +92,11 @@ export function fillBriefingFromQualification(briefing: HandoffBriefing, q: Qual
   if (blank(out.bem_desejado) && bem) out.bem_desejado = bem;
   if (blank(out.objetivo_compra) && q.usage_purpose?.trim()) out.objetivo_compra = q.usage_purpose.trim();
   if (blank(out.urgencia_cliente) && q.urgency && URGENCY_LABELS[q.urgency]) out.urgencia_cliente = URGENCY_LABELS[q.urgency];
-  if (blank(out.capacidade_mensal) && q.target_installment_amount != null) out.capacidade_mensal = `${brl(q.target_installment_amount)} por mês`;
+  if (blank(out.capacidade_mensal) && q.target_installment_amount != null && q.target_installment_amount > 0) out.capacidade_mensal = `${brl(q.target_installment_amount)} por mês`;
   if (blank(out.valor_entrada_ou_lance)) {
     const parts: string[] = [];
-    if (q.down_payment_amount != null) parts.push(`Entrada: ${brl(q.down_payment_amount)}`);
-    if (q.bid_amount != null) parts.push(`${parts.length ? "lance" : "Lance"}: ${brl(q.bid_amount)}`);
+    if (q.down_payment_amount != null && q.down_payment_amount > 0) parts.push(`Entrada: ${brl(q.down_payment_amount)}`);
+    if (q.bid_amount != null && q.bid_amount > 0) parts.push(`${parts.length ? "lance" : "Lance"}: ${brl(q.bid_amount)}`);
     if (parts.length) out.valor_entrada_ou_lance = parts.join("; ");
   }
   return out;
