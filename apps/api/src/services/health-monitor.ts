@@ -1,3 +1,4 @@
+import { runUnlessDisabled } from "@aula-agente/shared";
 import { probeRedis } from "../lib/redis-probe.js";
 import {
   isBusinessOpen, resolveBusinessCalendar, deliverViaConnectedInstance, describeInstanceStates, EvolutionRejectedError, fetchInstanceOwners, findDuplicateOwners,
@@ -299,7 +300,7 @@ export async function runHealthChecks(deps: HealthDeps = defaultDeps): Promise<v
 }
 
 export function startHealthMonitor(log: { error(obj: unknown, msg: string): void } = console): NodeJS.Timeout {
-  const tick = () => { runHealthChecks({ ...defaultDeps, log }).catch((err) => log.error({ errName: (err as Error)?.name }, "health-monitor: run failed")); };
+  const tick = () => { runUnlessDisabled("health-monitor", () => runHealthChecks({ ...defaultDeps, log })).catch((err) => log.error({ errName: (err as Error)?.name }, "health-monitor: run failed")); };
   // Primeira checagem logo após o boot (30 s) e depois a cada 5 min.
   setTimeout(tick, 30_000).unref();
   const timer = setInterval(tick, CHECK_INTERVAL_MS);

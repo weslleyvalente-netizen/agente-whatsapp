@@ -1,4 +1,5 @@
 import "dotenv/config";
+import { announceSweepSwitch } from "@aula-agente/shared";
 import { startProcessMessageWorker } from "./workers/process-message.js";
 import { startSendMessageWorker } from "./workers/send-message.js";
 import { startProcessDocumentWorker } from "./workers/process-document.js";
@@ -18,6 +19,7 @@ import { startFinancingWorker } from './workers/financing.js';
 
 async function main() {
   console.log("Starting workers...");
+  announceSweepSwitch("worker");
 
   const workers: Array<{ close(): Promise<unknown> }> = [
     startProcessMessageWorker(),
