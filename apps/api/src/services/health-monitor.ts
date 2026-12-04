@@ -6,6 +6,8 @@ import {
 } from "@aula-agente/shared";
 import type { BusinessCalendar } from "@aula-agente/shared";
 import { getAdminClient, getAllOrganizations, getInstancesByOrganization, sendPushToUser } from "@aula-agente/database";
+import { decryptInstanceToken, uazapiSendText, uazapiStatus } from "@aula-agente/agent-runtime";
+import type { LiveState } from "@aula-agente/shared";
 import { EvolutionHttpError, getInstanceStatus, sendText } from "./evolution.service.js";
 
 // Alerta de silêncio. Roda no processo da API (setInterval) e guarda o estado em memória:
@@ -55,8 +57,8 @@ export function decideHealth(i: HealthInputs): HealthDecision {
       alerts.push({ code: "silence", message: `Sem mensagens de clientes ${ago}${hint}` });
     }
     if (i.redis === "down") alerts.push({ code: "redis", message: "Redis fora do ar ou lento (a fila de mensagens pode estar parada)" });
-    if (i.evolution === "disconnected") alerts.push({ code: "evolution", message: `WhatsApp (Evolution) desconectado${i.evolutionDetail?.length ? `: ${i.evolutionDetail.join(", ")}` : ""}` });
-    else if (i.evolution === "unknown") alerts.push({ code: "evolution", message: "Não foi possível consultar o estado do WhatsApp (Evolution)" });
+    if (i.evolution === "disconnected") alerts.push({ code: "evolution", message: `WhatsApp desconectado${i.evolutionDetail?.length ? `: ${i.evolutionDetail.join(", ")}` : ""}` });
+    else if (i.evolution === "unknown") alerts.push({ code: "evolution", message: "Não foi possível consultar o estado do WhatsApp" });
   }
   return { status: alerts.length ? "warning" : "ok", alerts, reasons: alerts.map((a) => a.message) };
 }
@@ -203,17 +205,32 @@ function withTimeout<T>(p: Promise<T>, ms: number): Promise<T> {
   });
 }
 
-async function activeInstances(organizationId: string) {
+interface MonitoredInstance { instance_name: string; active_agent_id: string | null; created_at: string; provider?: string | null; provider_token_encrypted?: string | null }
+
+async function activeInstances(organizationId: string): Promise<MonitoredInstance[]> {
   const list = await getInstancesByOrganization(getAdminClient(), organizationId);
-  return (list as Array<{ instance_name: string; active_agent_id: string | null; created_at: string }>).filter((i) => i.active_agent_id);
+  return (list as MonitoredInstance[]).filter((i) => i.active_agent_id);
 }
 
-/** Estado REAL de cada instância com agente ativo, consultado na Evolution (o status gravado no banco não é confiável). */
+/** Estado da UAZAPI (`connected` | `connecting` | `disconnected`) no vocabulário do monitor. Qualquer outra coisa = unknown. */
+export function uazapiStateToLive(status: unknown): LiveState {
+  return status === "connected" ? "open" : status === "connecting" ? "connecting" : status === "disconnected" ? "close" : "unknown";
+}
+
+/** Estado REAL da instância, perguntado ao provedor dela (UAZAPI ou Evolution); o status gravado no banco não é confiável. */
+async function liveStateOf(i: MonitoredInstance): Promise<LiveState> {
+  if (i.provider === "uazapi") {
+    if (!i.provider_token_encrypted) return "unknown";
+    try { return uazapiStateToLive((await withTimeout(uazapiStatus(decryptInstanceToken(i.provider_token_encrypted)), 8000)).status); }
+    catch { return "unknown"; }
+  }
+  return withTimeout(getInstanceStatus(i.instance_name), 8000).then(normalizeConnectionState, () => "unknown" as const);
+}
+
 async function liveCandidates(organizationId: string): Promise<InstanceCandidate[]> {
   const instances = await activeInstances(organizationId);
   return Promise.all(instances.map(async (i) => ({
-    name: i.instance_name, createdAt: i.created_at ?? "", activeAgent: true,
-    liveState: await withTimeout(getInstanceStatus(i.instance_name), 8000).then(normalizeConnectionState, () => "unknown" as const),
+    name: i.instance_name, createdAt: i.created_at ?? "", activeAgent: true, liveState: await liveStateOf(i),
   })));
 }
 
@@ -263,7 +280,15 @@ export const defaultDeps: HealthDeps = {
     // Direto pela Evolution, de propósito: a fila send-message depende do Redis, que pode ser a causa do alerta.
     // Só por instância comprovadamente conectada (a mais nova pode estar desconectada). Não muda a instância das conversas comerciais.
     const live = await liveCandidates(organizationId);
+    const byName = new Map((await activeInstances(organizationId)).map((i) => [i.instance_name, i]));
     await deliverViaConnectedInstance(rankSendInstances(live), async (name) => {
+      const inst = byName.get(name);
+      // UAZAPI: envio pelo token da própria instância (a falha propaga como ambígua: não tenta outra instância às cegas).
+      if (inst?.provider === "uazapi") {
+        if (!inst.provider_token_encrypted) throw new Error("instância UAZAPI sem token");
+        await uazapiSendText(decryptInstanceToken(inst.provider_token_encrypted), phone, text);
+        return;
+      }
       try { await sendText(name, { number: phone, text }); }
       catch (err) {
         // Recusa explícita da Evolution (nada entregue) passa para a próxima; timeout/rede é ambíguo e para.

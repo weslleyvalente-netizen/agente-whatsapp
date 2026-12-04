@@ -15,6 +15,7 @@ import {
   deleteInstance as deleteEvolutionInstance,
   logoutInstance,
 } from "../../services/evolution.service.js";
+import { decryptInstanceToken, uazapiStatus } from "@aula-agente/agent-runtime";
 import { authMiddleware } from "../../middleware/auth.js";
 
 // O token da UAZAPI (cifrado) nunca sai pela API.
@@ -90,6 +91,22 @@ export default async function instanceRoutes(app: FastifyInstance) {
       );
       if (!membership) return reply.status(403).send({ error: "Access denied" });
 
+      // UAZAPI: o estado vem do provedor da própria instância (consultar a Evolution devolveria "desconectada" e gravaria isso no banco).
+      // Se a UAZAPI não responder, devolve o que está gravado e NÃO altera o banco (falha de consulta não é desconexão).
+      const inst = instance as unknown as { provider?: string | null; provider_token_encrypted?: string | null };
+      if (inst.provider === "uazapi") {
+        let state: string | null = null;
+        try {
+          if (inst.provider_token_encrypted) {
+            const live = await uazapiStatus(decryptInstanceToken(inst.provider_token_encrypted));
+            state = live.status === "connected" ? "open" : live.status === "connecting" ? "connecting" : "close";
+          }
+        } catch { state = null; }
+        if (state === null) return { ...withoutProviderToken(instance as unknown as Record<string, unknown>), live: null };
+        const uStatus = state === "open" ? "connected" : "disconnected";
+        if (uStatus !== instance.status) await updateInstance(db, instance.id, { status: uStatus });
+        return { ...withoutProviderToken(instance as unknown as Record<string, unknown>), status: uStatus, live: { instance: { state } } };
+      }
       const status = await getInstanceStatus(instance.instance_name);
 
       // Sync status to DB. phone_number is checked independently of the
