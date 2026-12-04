@@ -8,6 +8,14 @@
 //      DISABLED_SWEEPS="all"                                           (todas as rotinas listadas em SWEEP_NAMES)
 // Sem a variável (ou vazia): nada é desligado (comportamento atual).
 // Desliga SÓ as rotinas periódicas listadas. Nunca afeta recebimento (webhook), resposta da MarIAna nem envio.
+//
+// ATENÇÃO — "all" NÃO inclui as redes de segurança (EXPLICIT_ONLY_SWEEPS): elas só desligam se o nome for escrito:
+//   takeover-timeout  desligado: conversa assumida por humano nunca volta sozinha para a MarIAna.
+//   health-monitor    desligado: param os avisos de silêncio/Redis/Evolution e o banner de saúde fica congelado.
+//   auto-recover      desligado: para a recuperação automática de mensagens.
+// Os monitores da API evolution-monitor, silent-connection-alert e provider-health-monitor NÃO usam esta chave:
+// cada um tem a sua (EVOLUTION_MONITOR_DISABLED=1, SILENT_CONNECTION_ALERT_DISABLED=1, PROVIDER_HEALTH_MONITOR_DISABLED=1).
+// O valor aceita aspas nas pontas e "_" no lugar de "-" (ex.: "lead_sla").
 
 export const SWEEP_NAMES = [
   // worker
@@ -28,6 +36,9 @@ export const SWEEP_NAMES = [
 
 export type SweepName = (typeof SWEEP_NAMES)[number];
 
+/** Só desligam quando o nome é escrito; "all"/"todas" não as incluem (são redes de segurança). */
+export const EXPLICIT_ONLY_SWEEPS: readonly SweepName[] = ["takeover-timeout", "health-monitor", "auto-recover"];
+
 export const SWEEP_SWITCH_ENV = "DISABLED_SWEEPS";
 
 export interface SweepSwitchState {
@@ -42,14 +53,14 @@ type Env = Record<string, string | undefined>;
 export function parseDisabledSweeps(raw: string | undefined): SweepSwitchState {
   const tokens = (raw ?? "")
     .split(/[,\s;]+/)
-    .map((t) => t.trim().toLowerCase())
+    .map((t) => t.trim().replace(/^["'`]+|["'`]+$/g, "").toLowerCase().replace(/_/g, "-"))
     .filter(Boolean);
-  if (tokens.includes("all") || tokens.includes("todas")) return { disabled: [...SWEEP_NAMES], unknown: [] };
   const valid = new Set<string>(SWEEP_NAMES);
   const disabled = new Set<SweepName>();
   const unknown: string[] = [];
   for (const t of tokens) {
-    if (valid.has(t)) disabled.add(t as SweepName);
+    if (t === "all" || t === "todas") { for (const n of SWEEP_NAMES) if (!EXPLICIT_ONLY_SWEEPS.includes(n)) disabled.add(n); }
+    else if (valid.has(t)) disabled.add(t as SweepName);
     else unknown.push(t);
   }
   return { disabled: [...disabled], unknown };

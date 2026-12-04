@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   SWEEP_NAMES,
+  EXPLICIT_ONLY_SWEEPS,
   parseDisabledSweeps,
   isSweepDisabled,
   announceSweepSwitch,
@@ -23,9 +24,30 @@ describe("parseDisabledSweeps", () => {
     expect(r.unknown).toEqual([]);
   });
 
-  it("'all' e 'todas' desligam todas as rotinas conhecidas", () => {
-    expect(parseDisabledSweeps("all").disabled).toEqual([...SWEEP_NAMES]);
-    expect(parseDisabledSweeps("todas").disabled).toEqual([...SWEEP_NAMES]);
+  it("'all' e 'todas' desligam as varreduras, mas NÃO as redes de segurança (takeover, health-monitor, auto-recover)", () => {
+    const expected = SWEEP_NAMES.filter((n) => !EXPLICIT_ONLY_SWEEPS.includes(n));
+    expect(parseDisabledSweeps("all").disabled).toEqual(expected);
+    expect(parseDisabledSweeps("todas").disabled).toEqual(expected);
+    for (const n of EXPLICIT_ONLY_SWEEPS) expect(parseDisabledSweeps("all").disabled).not.toContain(n);
+  });
+
+  it("as redes de segurança só desligam por nome explícito (inclusive junto de 'all')", () => {
+    const r = parseDisabledSweeps("all,auto-recover");
+    expect(r.disabled).toContain("auto-recover");
+    expect(r.disabled).not.toContain("health-monitor");
+    expect(parseDisabledSweeps("takeover-timeout").disabled).toEqual(["takeover-timeout"]);
+  });
+
+  it("aceita aspas nas pontas e underscore no lugar de hífen", () => {
+    expect(parseDisabledSweeps('"lead-sla"').disabled).toEqual(["lead-sla"]);
+    expect(parseDisabledSweeps("'customer-nudge','lead_sla'").disabled.sort()).toEqual(["customer-nudge", "lead-sla"]);
+    expect(parseDisabledSweeps("Stale_Conversation_Followup").disabled).toEqual(["stale-conversation-followup"]);
+  });
+
+  it("'all' junto de nome inválido: desliga as varreduras e acusa o inválido", () => {
+    const r = parseDisabledSweeps("all,typo-x");
+    expect(r.unknown).toEqual(["typo-x"]);
+    expect(r.disabled).toContain("lead-sla");
   });
 
   it("nome errado vai para unknown e NÃO desliga nada (mas as válidas continuam desligadas)", () => {
