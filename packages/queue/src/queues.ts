@@ -14,6 +14,31 @@ import type {
   ChatMediaRetentionJobData,
 } from "./types.js";
 
+/**
+ * Filas de rotinas agendadas: sem limite o BullMQ guarda TODO job concluído
+ * (212 mil chaves / ~290 MB em produção em 04/12/2026). Jobs gerados pelos
+ * agendadores (upsertJobScheduler) herdam estas opções. O limite só remove
+ * jobs já concluídos/falhos além da contagem; waiting/active/delayed e os
+ * agendadores não são tocados.
+ */
+export const ROUTINE_QUEUE_JOB_OPTIONS = {
+  removeOnComplete: { count: 500 },
+  removeOnFail: { count: 1000 },
+} as const;
+
+/** Nomes das filas de rotina que obrigatoriamente usam ROUTINE_QUEUE_JOB_OPTIONS. */
+export const ROUTINE_QUEUE_NAMES = [
+  QUEUE_NAMES.TAKEOVER_TIMEOUT,
+  QUEUE_NAMES.LEAD_SLA,
+  QUEUE_NAMES.UNANSWERED_LEAD_SWEEP,
+  QUEUE_NAMES.CUSTOMER_NUDGE,
+  QUEUE_NAMES.COMMITMENTS,
+  QUEUE_NAMES.PUSH_NOTIFICATIONS,
+  QUEUE_NAMES.STALE_CONVERSATION_FOLLOWUP,
+  QUEUE_NAMES.CUSTOMER_AUDIO_RETENTION,
+  QUEUE_NAMES.CHAT_MEDIA_RETENTION,
+] as const;
+
 let processMessageQueue: Queue<ProcessMessageJobData> | null = null;
 let sendMessageQueue: Queue<SendMessageJobData> | null = null;
 let processDocumentQueue: Queue<ProcessDocumentJobData> | null = null;
@@ -69,6 +94,7 @@ export function getTakeoverTimeoutQueue() {
   if (!takeoverTimeoutQueue) {
     takeoverTimeoutQueue = new Queue<TakeoverTimeoutJobData>(QUEUE_NAMES.TAKEOVER_TIMEOUT, {
       connection: getRedisConnection(),
+      defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS,
     });
   }
   return takeoverTimeoutQueue;
@@ -76,31 +102,31 @@ export function getTakeoverTimeoutQueue() {
 
 let leadSlaQueue: Queue<{}> | undefined;
 export function getLeadSlaQueue() {
-  if (!leadSlaQueue) leadSlaQueue = new Queue<{}>(QUEUE_NAMES.LEAD_SLA, { connection: getRedisConnection() });
+  if (!leadSlaQueue) leadSlaQueue = new Queue<{}>(QUEUE_NAMES.LEAD_SLA, { connection: getRedisConnection(), defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS });
   return leadSlaQueue;
 }
 
 let unansweredLeadSweepQueue: Queue<{}> | undefined;
 export function getUnansweredLeadSweepQueue() {
-  if (!unansweredLeadSweepQueue) unansweredLeadSweepQueue = new Queue<{}>(QUEUE_NAMES.UNANSWERED_LEAD_SWEEP, { connection: getRedisConnection() });
+  if (!unansweredLeadSweepQueue) unansweredLeadSweepQueue = new Queue<{}>(QUEUE_NAMES.UNANSWERED_LEAD_SWEEP, { connection: getRedisConnection(), defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS });
   return unansweredLeadSweepQueue;
 }
 
 let customerNudgeQueue: Queue<{}> | undefined;
 export function getCustomerNudgeQueue() {
-  if (!customerNudgeQueue) customerNudgeQueue = new Queue<{}>(QUEUE_NAMES.CUSTOMER_NUDGE, { connection: getRedisConnection() });
+  if (!customerNudgeQueue) customerNudgeQueue = new Queue<{}>(QUEUE_NAMES.CUSTOMER_NUDGE, { connection: getRedisConnection(), defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS });
   return customerNudgeQueue;
 }
 
 let commitmentsQueue: Queue<{}> | undefined;
 export function getCommitmentsQueue() {
-  if (!commitmentsQueue) commitmentsQueue = new Queue<{}>(QUEUE_NAMES.COMMITMENTS, { connection: getRedisConnection() });
+  if (!commitmentsQueue) commitmentsQueue = new Queue<{}>(QUEUE_NAMES.COMMITMENTS, { connection: getRedisConnection(), defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS });
   return commitmentsQueue;
 }
 
 let pushNotificationsQueue: Queue<{}> | undefined;
 export function getPushNotificationsQueue() {
-  if (!pushNotificationsQueue) pushNotificationsQueue = new Queue<{}>(QUEUE_NAMES.PUSH_NOTIFICATIONS, { connection: getRedisConnection() });
+  if (!pushNotificationsQueue) pushNotificationsQueue = new Queue<{}>(QUEUE_NAMES.PUSH_NOTIFICATIONS, { connection: getRedisConnection(), defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS });
   return pushNotificationsQueue;
 }
 
@@ -108,7 +134,7 @@ export function getStaleConversationFollowupQueue() {
   if (!staleConversationFollowupQueue) {
     staleConversationFollowupQueue = new Queue<StaleConversationFollowupJobData>(
       QUEUE_NAMES.STALE_CONVERSATION_FOLLOWUP,
-      { connection: getRedisConnection() }
+      { connection: getRedisConnection(), defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS }
     );
   }
   return staleConversationFollowupQueue;
@@ -152,6 +178,7 @@ export function getCustomerAudioRetentionQueue() {
   if (!customerAudioRetentionQueue) {
     customerAudioRetentionQueue = new Queue<CustomerAudioRetentionJobData>(QUEUE_NAMES.CUSTOMER_AUDIO_RETENTION, {
       connection: getRedisConnection(),
+      defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS,
     });
   }
   return customerAudioRetentionQueue;
@@ -178,6 +205,7 @@ export function getChatMediaRetentionQueue() {
   if (!chatMediaRetentionQueue) {
     chatMediaRetentionQueue = new Queue<ChatMediaRetentionJobData>(QUEUE_NAMES.CHAT_MEDIA_RETENTION, {
       connection: getRedisConnection(),
+      defaultJobOptions: ROUTINE_QUEUE_JOB_OPTIONS,
     });
   }
   return chatMediaRetentionQueue;
