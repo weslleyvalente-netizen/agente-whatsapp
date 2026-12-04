@@ -33,8 +33,8 @@ describe("atribuição por rotina", () => {
     const snap = Object.fromEntries(getRoutineMetricsSnapshot().map((r) => [r.routine, r]));
     expect(snap["lead-sla"].calls).toBe(3);
     expect(snap["lead-sla"].runs).toBe(1);
-    expect(snap["lead-sla"].top[0].target).toBe("GET agents");
-    expect(snap["lead-sla"].top[0].calls).toBe(2);
+    // a ordem de "top" depende do tempo medido (ms); por isso procura-se o alvo pelo nome
+    expect(snap["lead-sla"].top.find((t) => t.target === "GET agents")?.calls).toBe(2);
     expect(snap[UNATTRIBUTED].calls).toBe(1);
   });
 
