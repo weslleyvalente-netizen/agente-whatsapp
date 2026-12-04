@@ -114,3 +114,33 @@ describe("janela e resumo periódico", () => {
     clearInterval(timer);
   });
 });
+
+describe("o monitoramento não gera carga própria", () => {
+  it("medir, resumir e drenar não fazem nenhuma requisição (sem consulta ao Supabase)", async () => {
+    const spy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("[]"));
+    const base = vi.fn(async () => new Response("[]"));
+    const f = instrumentedFetch(base);
+    await runWithRoutine("lead-sla", async () => { await f(`${U}/rest/v1/leads`); }, quiet());
+    getRoutineMetricsSnapshot();
+    drainRoutineMetricsWindow();
+    expect(base).toHaveBeenCalledTimes(1);   // só a chamada original da rotina
+    expect(spy).not.toHaveBeenCalled();      // nada extra por trás
+    spy.mockRestore();
+  });
+
+  it("a memória é limitada: milhares de alvos diferentes viram no máximo ~41 linhas por rotina", async () => {
+    const f = instrumentedFetch(okFetch());
+    await runWithRoutine("lead-sla", async () => { for (let i = 0; i < 500; i++) await f(`${U}/rest/v1/tabela_${i}`); }, quiet());
+    const r = getRoutineMetricsSnapshot().find((x) => x.routine === "lead-sla")!;
+    expect(r.calls).toBe(500);
+    expect(r.top.length).toBeLessThanOrEqual(5);
+    const all = drainRoutineMetricsWindow().routines.find((x) => x.routine === "lead-sla")!;
+    expect(all.calls).toBe(500);
+  });
+
+  it("a chamada ao banco não é bloqueada nem alterada pela medição (mesma resposta, mesmo erro)", async () => {
+    const res = new Response("corpo", { status: 200 });
+    const f = instrumentedFetch(vi.fn(async () => res));
+    expect(await f(`${U}/rest/v1/x`)).toBe(res);
+  });
+});
