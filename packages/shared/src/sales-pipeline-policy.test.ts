@@ -74,8 +74,8 @@ it('preserva modalidade definida e não escolhe carta recusada ou ambígua',()=>
  expect(decide({customerText:'Não quero cartas contempladas',qualification:{attendance_type:'consortium',product_interest:'Carta contemplada - carro'}})).toBeNull();
  expect(decide({customerText:'Consórcio ou cartas contempladas',qualification:null})).toBeNull();
 });
-it("clique de anúncio sozinho não cria nem avança negócio",()=>{
- expect(decide({customerText:adClick,qualification:null})).toBeNull();
+it("mensagem de campanha com produto identificado cria negócio mesmo com cumprimento genérico",()=>{
+ expect(decide({customerText:adClick,qualification:null})).toMatchObject({operation:"consortium",stage:"interest_received",explicitOperation:false});
 });
 it("texto do anúncio no histórico não conta como interesse digitado",()=>{
  expect(decide({customerText:"sim",customerHistory:[adClick],qualification:null})).toBeNull();

@@ -80,6 +80,14 @@ export function classifyAttendanceWork(row: AttendanceWorkRow, now: string): { g
  const activeMessages = currentMessages.filter(m=>!declined(m));
  const failedSend = activeMessages.filter(m=>m.latest_failed_human_at).sort((a,b)=>a.latest_failed_human_at!.localeCompare(b.latest_failed_human_at!))[0];
  if (failedSend) return { group: 'reply', reason: 'Mensagem não enviada · revisar e tentar novamente', since: failedSend.latest_failed_human_at! };
+ const finalCallTasks=row.tasks.filter(t=>t.type==='final_call').sort((a,b)=>(a.created_at??'').localeCompare(b.created_at??''));
+ const finalCall=finalCallTasks.at(-1);
+ if(finalCall?.created_at){
+  const response=currentMessages.filter(m=>m.latest_customer_at&&Date.parse(m.latest_customer_at)>Date.parse(finalCall.created_at!))
+   .sort((a,b)=>Date.parse(b.latest_customer_at!)-Date.parse(a.latest_customer_at!))
+   .find(m=>!m.latest_human_reply_at||Date.parse(m.latest_human_reply_at)<Date.parse(m.latest_customer_at!));
+  if(response?.latest_customer_at)return {group:'reply',reason:'Cliente respondeu após as tentativas da IA · atender agora',since:response.latest_customer_at};
+ }
  const latestClosed=row.messages.filter(m=>!!m.conversation_status&&!['open','waiting'].includes(m.conversation_status)).sort((a,b)=>Date.parse(b.latest_customer_at??b.latest_human_reply_at??row.created_at)-Date.parse(a.latest_customer_at??a.latest_human_reply_at??row.created_at))[0];
  if (currentMessages.length && !activeMessages.length || !currentMessages.length && latestClosed && declined(latestClosed)) return { ...none, reason:'Revisar encerramento ou adiamento na carteira' };
  const waiting = activeMessages.filter(m => !refused(m) && m.waiting_since && (m.had_human_reply || m.pending_handoff_at) && (!m.had_human_reply || m.unanswered_truncated || needsAttendanceReply(m.unanswered_contents)))
@@ -91,8 +99,9 @@ export function classifyAttendanceWork(row: AttendanceWorkRow, now: string): { g
  const calendar = row.business_calendar ?? DEFAULT_BUSINESS_CALENDAR;
  const today = new Date(now).toLocaleDateString('en-CA', { timeZone: calendar.timeZone });
  if (row.frozen_until && row.frozen_until > today) return none;
- const coveredFollowups = new Set(['customer_nudge','customer_unresponsive','proposal_followup','stalled_negotiation','vehicle_followup','consortium_followup','financing_followup','libera_cred_resumption','return_customer','scheduled_callback']);
+ const coveredFollowups = new Set(['customer_nudge','customer_unresponsive','proposal_followup','stalled_negotiation','vehicle_followup','consortium_followup','financing_followup','libera_cred_resumption','return_customer','scheduled_callback','final_call']);
  const localTime=new Intl.DateTimeFormat('en-GB',{timeZone:calendar.timeZone,hourCycle:'h23',hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date(now));
+ if(finalCall && (finalCall.due_date<today || finalCall.due_date===today && (!finalCall.due_time || finalCall.due_time<=localTime)))return {group:'followup',reason:'Ligar para o cliente · tentativa final após a cadência da IA',since:finalCall.created_at??`${finalCall.due_date}T00:00:00-03:00`};
  const due = row.tasks.filter(t=>!(t.commitment_kind!=='return_customer' && row.action_at && row.return_at && row.next_action_due_date && t.created_at && Date.parse(t.created_at)<=Date.parse(row.action_at) && coveredFollowups.has(t.type??'')))
   .filter(t=>t.due_date<today || t.due_date===today && (!t.due_time || t.due_time<=localTime)).map(t => t.due_date).sort()[0];
  // Exact scheduled time takes precedence over its date-only mirror on the opportunity.
