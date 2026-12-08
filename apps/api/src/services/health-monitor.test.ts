@@ -325,8 +325,8 @@ describe("seleção da instância Evolution (incidente de 14/11: 'Pos venda' des
   it("o alerta nomeia a instância desconectada", async () => {
     states({ "Pos venda": "close", weslley: "open" });
     expect(await defaultDeps.disconnectedInstances!("org")).toEqual(["Pos venda (desconectada)"]);
-    expect(decideHealth(base({ evolution: "disconnected", evolutionDetail: ["Pos venda (desconectada)"] })).reasons).toContain("WhatsApp (Evolution) desconectado: Pos venda (desconectada)");
-    expect(decideHealth(base({ evolution: "disconnected" })).reasons).toContain("WhatsApp (Evolution) desconectado");
+    expect(decideHealth(base({ evolution: "disconnected", evolutionDetail: ["Pos venda (desconectada)"] })).reasons).toContain("WhatsApp desconectado: Pos venda (desconectada)");
+    expect(decideHealth(base({ evolution: "disconnected" })).reasons).toContain("WhatsApp desconectado");
   });
   it("número duplicado entre instâncias é registrado uma única vez, sem expor o número", async () => {
     resetHealthMonitorState();
@@ -337,5 +337,21 @@ describe("seleção da instância Evolution (incidente de 14/11: 'Pos venda' des
     await evaluateOrganization(deps, { organizationId: "org-dup", settings: {} }, { notify: false });
     expect(log.error).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(log.error.mock.calls[0])).toContain("Pos venda"); expect(JSON.stringify(log.error.mock.calls[0])).not.toMatch(/\d{8,}/);
+  });
+});
+
+describe("estado da UAZAPI no monitor de saúde", () => {
+  it("traduz o estado da UAZAPI para o vocabulário do monitor", async () => {
+    const { uazapiStateToLive } = await import("./health-monitor.js");
+    expect(uazapiStateToLive("connected")).toBe("open");
+    expect(uazapiStateToLive("connecting")).toBe("connecting");
+    expect(uazapiStateToLive("disconnected")).toBe("close");
+    expect(uazapiStateToLive(undefined)).toBe("unknown");
+    expect(uazapiStateToLive("qualquer-coisa")).toBe("unknown");
+  });
+  it("o alerta de desconexão não cita mais a Evolution", () => {
+    const d = decideHealth({ now: new Date("2026-12-04T15:00:00Z"), businessOpenThroughout: true, lastCustomerMessageAt: new Date("2026-12-04T14:55:00Z"), historicalAvgInWindow: 0, redis: "ok", evolution: "disconnected", evolutionDetail: ["weslley (desconectada)"] });
+    expect(d.reasons.join(" ")).toContain("WhatsApp desconectado: weslley (desconectada)");
+    expect(d.reasons.join(" ")).not.toContain("Evolution");
   });
 });
