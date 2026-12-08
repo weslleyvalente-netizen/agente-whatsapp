@@ -85,3 +85,34 @@ describe("webhook: captura de áudio do cliente", () => {
     expect(m.enqueueStoreCustomerAudio).not.toHaveBeenCalled();
   });
 });
+
+describe("webhook: captura de áudio enviado pelo celular (fromMe)", () => {
+  const fromPhone = { ...audio, data: { ...audio.data, key: { ...audio.data.key, fromMe: true, id: "evo-phone" } } };
+
+  beforeEach(() => {
+    m.saveMessage.mockResolvedValue({ id: "msg-human", role: "human_agent", created_at: "2026-12-08T12:00:00Z" });
+  });
+
+  it("guarda a duração e enfileira a captura do áudio do vendedor, sem acionar a IA", async () => {
+    const r = await post(fromPhone);
+    expect(r.json()).toMatchObject({ source: "fromMe" });
+    expect(m.saveMessage).toHaveBeenCalledWith(expect.objectContaining({ role: "human_agent", mediaType: "audio", metadata: { duration_seconds: 7 } }));
+    expect(m.enqueueStoreCustomerAudio).toHaveBeenCalledWith({ messageId: "msg-human", conversationId: "conv-1", organizationId: "org-1" });
+    expect(m.enqueueProcessMessage).not.toHaveBeenCalled();
+  });
+
+  it("falha ao enfileirar não derruba o registro da mensagem do vendedor", async () => {
+    m.enqueueStoreCustomerAudio.mockRejectedValue(new Error("redis down"));
+    const r = await post(fromPhone);
+    expect(r.statusCode).toBe(200);
+    expect(r.json()).toMatchObject({ source: "fromMe", messageId: "msg-human" });
+  });
+
+  it("não enfileira texto, webhook duplicado nem contato ignorado (minimal_record)", async () => {
+    await post({ ...fromPhone, data: { ...fromPhone.data, message: { conversation: "oi" }, messageType: "conversation" } });
+    m.saveMessage.mockResolvedValue(null); await post(fromPhone);
+    m.saveMessage.mockResolvedValue({ id: "msg-3", role: "human_agent", created_at: "x" });
+    m.getIgnoredContact.mockResolvedValue({ retention_mode: "minimal_record" }); await post(fromPhone);
+    expect(m.enqueueStoreCustomerAudio).not.toHaveBeenCalled();
+  });
+});

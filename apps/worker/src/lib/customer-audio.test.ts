@@ -48,7 +48,14 @@ describe("storeCustomerAudio", () => {
     expect(upload).not.toHaveBeenCalled();
   });
 
-  it("ignora mensagens que não são áudio de cliente", async () => {
+  it("guarda também o áudio que o vendedor enviou pelo celular", async () => {
+    m.getMessageById.mockResolvedValue({ id: "msg", organization_id: "org", conversation_id: "conv", role: "human_agent", media_type: "audio", media_url: null, evolution_message_id: "EVO1" });
+    const { db, upload } = makeDb();
+    expect(await storeCustomerAudio(db, job, fetchAudio)).toEqual({ ok: true, mediaUrl: REF });
+    expect(upload).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignora áudio da IA e mensagens que não são áudio", async () => {
     m.getMessageById.mockResolvedValue({ id: "msg", role: "agent", media_type: "audio", media_url: null, evolution_message_id: "EVO1" });
     const { db } = makeDb();
     expect(await storeCustomerAudio(db, job, fetchAudio)).toEqual({ ok: true, skipped: "not_customer_audio" });

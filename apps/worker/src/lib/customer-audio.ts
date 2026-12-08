@@ -42,6 +42,7 @@ function isAlreadyExists(error: { message?: string; statusCode?: string | number
 }
 
 /**
+ * Também vale para o áudio que o vendedor enviou pelo celular (human_agent sem arquivo).
  * Baixa o áudio do cliente na Evolution (mesmo método da transcrição) e guarda no bucket privado.
  * Nunca lança: o chamador (job) decide se tenta de novo conforme o resultado.
  */
@@ -52,7 +53,7 @@ export async function storeCustomerAudio(
 ): Promise<StoreCustomerAudioResult> {
   try {
     const message = await getMessageById(db, input.messageId);
-    if (!message || message.role !== "contact" || message.media_type !== "audio") {
+    if (!message || !["contact", "human_agent"].includes(message.role) || message.media_type !== "audio") {
       return { ok: true, skipped: "not_customer_audio" };
     }
     if (message.media_url) return { ok: true, skipped: "already_stored" };

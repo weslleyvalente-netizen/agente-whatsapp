@@ -521,6 +521,7 @@ export default async function evolutionWebhookRoutes(app: FastifyInstance) {
           role: "human_agent",
           content,
           mediaType: mediaType as any,
+          metadata: durationSeconds !== undefined ? { duration_seconds: durationSeconds } : undefined,
           createdAt: replayCreatedAt,
         });
         invalidateSalesWorkspaceCache(organizationId); // o funil (realtime) não deve reler a mensagem antiga do cache
@@ -536,6 +537,20 @@ export default async function evolutionWebhookRoutes(app: FastifyInstance) {
         // just with the row kept for retention_mode "minimal_record".
         if (isIgnoredMinimalRecord) {
           return reply.status(200).send({ ok: true, messageId: humanMessage.id, source: "fromMe" });
+        }
+
+        // Áudio que o vendedor mandou pelo celular / WhatsApp Web: guarda no Storage
+        // privado para aparecer o player no CRM. Best-effort, como o do cliente.
+        if (mediaType === "audio") {
+          try {
+            await enqueueStoreCustomerAudio({
+              messageId: humanMessage.id,
+              conversationId: conversation.id,
+              organizationId,
+            });
+          } catch (err) {
+            request.log.error({ err, messageId: humanMessage.id }, "Failed to enqueue phone audio capture");
+          }
         }
 
         // Fase 1 (handoff explícito): a short greeting/confirmation
