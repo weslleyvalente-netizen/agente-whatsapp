@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { brazilPhoneAlternate, brazilPhoneVariants } from "./phone.js";
+import { brazilPhoneAlternate, brazilPhoneVariants, brazilPhoneCandidates } from "./phone.js";
 
 describe("brazilPhoneAlternate", () => {
   it("drops the 9th digit from a 9-digit mobile number", () => {
@@ -86,5 +86,24 @@ describe("ignoredContactPhoneCandidates (lista de ignorados com/sem o 9º dígit
     expect(c("5562996188")).toEqual(["5562996188"]);
     expect(c("14155550123")).toEqual(["14155550123"]);
     expect(c("")).toEqual([]); expect(c(null)).toEqual([]);
+  });
+});
+
+describe("brazilPhoneCandidates", () => {
+  it("celular nacional com máscara e 9: devolve com e sem o 9, na ordem digitada", () => {
+    expect(brazilPhoneCandidates("(62) 99650-4613")).toEqual(["5562996504613", "556296504613"]);
+  });
+  it("celular nacional sem o 9: devolve a forma digitada e a com 9", () => {
+    expect(brazilPhoneCandidates("62 9650-4613")).toEqual(["556296504613", "5562996504613"]);
+  });
+  it("com +55: não duplica o código do país", () => {
+    expect(brazilPhoneCandidates("+55 62 99650-4613")).toEqual(["5562996504613", "556296504613"]);
+  });
+  it("número de outro país fica como veio, sem variante", () => {
+    expect(brazilPhoneCandidates("+1 415 555 0132")).toEqual(["14155550132"]);
+  });
+  it("poucos dígitos ou vazio: nenhum candidato", () => {
+    expect(brazilPhoneCandidates("123")).toEqual([]);
+    expect(brazilPhoneCandidates(null)).toEqual([]);
   });
 });
