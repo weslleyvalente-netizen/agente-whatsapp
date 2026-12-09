@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
-  UazapiHttpError, uazapiAvatarUrl, uazapiConnect, uazapiCreateInstance, uazapiDownloadMedia, uazapiFindMessages, uazapiSendMedia, uazapiSendText, uazapiSetWebhook, uazapiStatus,
+  UazapiHttpError, uazapiAvatarUrl, uazapiCheckNumbers, uazapiConnect, uazapiCreateInstance, uazapiDownloadMedia, uazapiFindMessages, uazapiSendMedia, uazapiSendText, uazapiSetWebhook, uazapiStatus,
 } from "./uazapi.js";
 import { EvolutionMediaTooLargeError } from "./media-errors.js";
 
@@ -140,5 +140,28 @@ describe("histórico (/message/find)", () => {
     for (let i = 0; i < 3; i++) queue({ body: { messages: [{ messageid: `M${i}`, messageTimestamp: B + 9000 - i }], pagination: { hasMore: true, nextOffset: i + 1 } } });
     await uazapiFindMessages("tok", { sinceMs: B, untilMs: B + 99999, pageSize: 1, maxPages: 2 });
     expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("checagem de número", () => {
+  it("POST /chat/check com a lista e mapeia consulta, jid e existência", async () => {
+    queue({ body: [
+      { query: "5562996504613", jid: "556296504613@s.whatsapp.net", isInWhatsapp: true },
+      { query: "556296504613", jid: "", isInWhatsapp: false, error: "x" },
+    ] });
+    const out = await uazapiCheckNumbers("tok", ["5562996504613", "556296504613"]);
+    expect(call(0).url).toBe("https://x.uazapi.com/chat/check");
+    expect((call(0).init.headers as Record<string, string>).token).toBe("tok");
+    expect(JSON.parse(String(call(0).init.body))).toEqual({ numbers: ["5562996504613", "556296504613"] });
+    expect(out).toEqual([
+      { query: "5562996504613", jid: "556296504613@s.whatsapp.net", isInWhatsapp: true, error: null },
+      { query: "556296504613", jid: null, isInWhatsapp: false, error: "x" },
+    ]);
+  });
+  it("resposta que não é lista vira lista vazia; erro HTTP é lançado", async () => {
+    queue({ body: { ok: true } });
+    expect(await uazapiCheckNumbers("tok", ["1"])).toEqual([]);
+    queue({ status: 401, body: { error: "no" } });
+    await expect(uazapiCheckNumbers("tok", ["1"])).rejects.toBeInstanceOf(UazapiHttpError);
   });
 });

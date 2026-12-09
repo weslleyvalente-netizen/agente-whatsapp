@@ -71,3 +71,15 @@ export function ignoredContactPhoneCandidates(phone: string | null | undefined):
   }
   return [...out];
 }
+
+// Número digitado pelo vendedor (com máscara, +55, parênteses…) → candidatos de WhatsApp em dígitos com 55, com e sem o 9º dígito.
+// Celular brasileiro (DDD + 9 dígitos) ou fixo/celular antigo (DDD + 8) ganham a outra forma; número já com 55 ou de outro país fica como veio.
+// Devolve [] se não há dígitos suficientes. O primeiro item é a forma como foi digitada.
+export function brazilPhoneCandidates(raw: string | null | undefined): string[] {
+  const digits = (raw ?? "").replace(/\D/g, "").replace(/^0+/, "");
+  if (digits.length < 8) return [];
+  const national = (digits.length === 11 && digits[2] === "9") || (digits.length === 10 && /[2-9]/.test(digits[2]));
+  const full = national ? `55${digits}` : digits;
+  if (!full.startsWith("55")) return [full];
+  return brazilPhoneVariants(full);
+}

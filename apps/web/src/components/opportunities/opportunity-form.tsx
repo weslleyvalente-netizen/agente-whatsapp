@@ -9,6 +9,9 @@ import type { Operation } from "@aula-agente/shared";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+import { useMyRole } from "@/components/lead-distribution/use-my-role";
+import { describeInspection, describeStartResult, formatBrPhone, looksLikePhone, type NumberInspection } from "@/lib/new-opportunity";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 
@@ -34,6 +37,17 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
   const [contactResults, setContactResults] = useState<ContactOption[]>([]);
   const [selectedContact, setSelectedContact] = useState<ContactOption | null>(null);
 
+  // Cliente novo pelo número: o CRM confirma no WhatsApp, cria contato + conversa no nome do responsável e envia a 1ª mensagem (opcional).
+  const [newPhone, setNewPhone] = useState<string | null>(null);
+  const [inspection, setInspection] = useState<NumberInspection | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [contactName, setContactName] = useState("");
+  const [firstMessage, setFirstMessage] = useState("");
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const { userId, role } = useMyRole({ always: true });
+  const isManager = role === "owner" || role === "admin";
+  const [repNames, setRepNames] = useState<Record<string, string>>({});
   const [members, setMembers] = useState<MemberOption[]>([]);
   const [ownerId, setOwnerId] = useState("");
   const [stage, setStage] = useState(FUNNEL_STAGES[operation][0]);
@@ -47,6 +61,30 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
       .then(setMembers)
       .catch(() => setMembers([]));
   }, [open, currentOrg]);
+
+  useEffect(() => {
+    if (!open || !currentOrg) return;
+    createClient().from("sales_reps").select("user_id, display_name").eq("organization_id", currentOrg.id)
+      .then(({ data }) => setRepNames(Object.fromEntries((data ?? []).map((r: { user_id: string; display_name: string }) => [r.user_id, r.display_name]))));
+  }, [open, currentOrg]);
+
+  // O responsável já vem preenchido com quem está criando (o gestor pode trocar).
+  useEffect(() => {
+    if (open && userId && !ownerId) setOwnerId(userId);
+  }, [open, userId, ownerId]);
+
+  useEffect(() => {
+    if (!newPhone || !currentOrg) { setInspection(null); return; }
+    let cancelled = false;
+    setChecking(true);
+    setInspection(null);
+    setError(null);
+    apiFetch(`/organizations/${currentOrg.id}/opportunities/check-number`, { method: "POST", body: JSON.stringify({ phone: newPhone }) })
+      .then((r: NumberInspection) => { if (!cancelled) setInspection(r); })
+      .catch((err: Error) => { if (!cancelled) setError(err.message); })
+      .finally(() => { if (!cancelled) setChecking(false); });
+    return () => { cancelled = true; };
+  }, [newPhone, currentOrg]);
 
   useEffect(() => {
     if (!contactQuery.trim() || contactQuery.trim().length < 2 || !currentOrg) {
@@ -70,9 +108,30 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
     };
   }, [contactQuery, currentOrg]);
 
+  function resetForm() {
+    setSelectedContact(null);
+    setContactQuery("");
+    setNewPhone(null);
+    setInspection(null);
+    setContactName("");
+    setFirstMessage("");
+    setProductModel("");
+    setNextAction("");
+    setNextActionDueDate("");
+    setOwnerId("");
+    setNotice(null);
+    setError(null);
+  }
+
+  const view = inspection ? describeInspection(inspection) : null;
+
   async function handleSubmit() {
-    if (!selectedContact) {
-      setError("Selecione um contato");
+    if (!selectedContact && !newPhone) {
+      setError("Selecione um contato ou digite o número do cliente");
+      return;
+    }
+    if (newPhone && (!view || !view.canSubmit)) {
+      setError(checking ? "Aguarde a confirmação do número" : view?.text ?? "Confira o número do cliente");
       return;
     }
     if (!ownerId) {
@@ -86,26 +145,27 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
     setSaving(true);
     setError(null);
     try {
-      await apiFetch(`/organizations/${currentOrg!.id}/opportunities`, {
-        method: "POST",
-        body: JSON.stringify({
-          contact_id: selectedContact.id,
-          operation,
-          stage,
-          product_model: productModel || null,
-          owner_id: ownerId,
-          next_action: nextAction,
-          next_action_due_date: nextActionDueDate,
-        }),
-      });
+      const fields = { operation, stage, product_model: productModel || null, owner_id: ownerId, next_action: nextAction, next_action_due_date: nextActionDueDate };
+      if (newPhone) {
+        const r = await apiFetch(`/organizations/${currentOrg!.id}/opportunities/start`, {
+          method: "POST",
+          body: JSON.stringify({ ...fields, phone: newPhone, contact_name: contactName.trim() || null, first_message: firstMessage.trim() || null }),
+        });
+        onSaved();
+        const result = describeStartResult(r.message);
+        if (!result.ok) {
+          setNotice(result.text);
+          return;
+        }
+      } else {
+        await apiFetch(`/organizations/${currentOrg!.id}/opportunities`, {
+          method: "POST",
+          body: JSON.stringify({ ...fields, contact_id: selectedContact!.id }),
+        });
+        onSaved();
+      }
       setOpen(false);
-      setSelectedContact(null);
-      setContactQuery("");
-      setProductModel("");
-      setNextAction("");
-      setNextActionDueDate("");
-      setOwnerId("");
-      onSaved();
+      resetForm();
     } catch (err) {
       setError((err as Error).message);
     } finally {
@@ -113,8 +173,15 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
     }
   }
 
+  const ownerLabel = (id: string) => {
+    const base = repNames[id] ?? members.find((m) => m.user_id === id)?.email ?? "Responsável";
+    return id === userId ? `${base} (você)` : base;
+  };
+  // Vendedor só fica com o próprio negócio; o gestor escolhe qualquer um.
+  const ownerOptions = isManager ? members : members.filter((m) => m.user_id === userId);
+
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog open={open} onOpenChange={(v) => { setOpen(v); if (!v) resetForm(); }}>
       <DialogTrigger render={<Button />}>Nova oportunidade</DialogTrigger>
       <DialogContent>
         <DialogHeader>
@@ -130,13 +197,44 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
                   Trocar
                 </Button>
               </div>
+            ) : newPhone ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between rounded border p-2 text-sm">
+                  <span>Novo contato — {formatBrPhone(newPhone)}</span>
+                  <Button variant="ghost" size="sm" onClick={() => setNewPhone(null)}>
+                    Trocar
+                  </Button>
+                </div>
+                {checking && <p className="text-xs text-muted-foreground">Confirmando o número no WhatsApp…</p>}
+                {view && (
+                  <p role={view.tone === "block" ? "alert" : "status"} className={`text-xs ${view.tone === "block" ? "text-red-600" : view.tone === "warn" ? "text-amber-600" : "text-green-700"}`}>
+                    {view.text}
+                  </p>
+                )}
+                {inspection?.status === "ok" && !inspection.contact && (
+                  <Input value={contactName} onChange={(e) => setContactName(e.target.value)} placeholder="Nome do cliente (opcional)" />
+                )}
+              </div>
             ) : (
               <>
                 <Input
                   value={contactQuery}
                   onChange={(e) => setContactQuery(e.target.value)}
-                  placeholder="Buscar por nome ou telefone"
+                  placeholder="Buscar por nome ou digitar o telefone com DDD"
                 />
+                {looksLikePhone(contactQuery) && (
+                  <button
+                    type="button"
+                    className="block w-full rounded p-2 text-left text-sm font-medium hover:bg-muted"
+                    onClick={() => {
+                      setNewPhone(contactQuery.trim());
+                      setContactQuery("");
+                      setContactResults([]);
+                    }}
+                  >
+                    Iniciar conversa com {contactQuery.trim()}
+                  </button>
+                )}
                 {contactResults.map((c) => (
                   <button
                     key={c.id}
@@ -175,14 +273,16 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
           </div>
           <div>
             <Label>Responsável</Label>
-            <Select value={ownerId} onValueChange={(v) => v && setOwnerId(v)}>
+            <Select value={ownerId} onValueChange={(v) => v && setOwnerId(v)} disabled={!isManager}>
               <SelectTrigger>
-                <SelectValue placeholder="Selecione um responsável" />
+                <SelectValue placeholder="Selecione um responsável">
+                  {(value: string) => (value ? ownerLabel(value) : "Selecione um responsável")}
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
-                {members.map((m) => (
+                {ownerOptions.map((m) => (
                   <SelectItem key={m.user_id} value={m.user_id}>
-                    {m.email}
+                    {ownerLabel(m.user_id)}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -201,10 +301,23 @@ export function OpportunityForm({ operation, onSaved }: { operation: Operation; 
               onChange={(e) => setNextActionDueDate(e.target.value)}
             />
           </div>
+          {newPhone && (
+            <div>
+              <Label htmlFor="first_message">Primeira mensagem (opcional)</Label>
+              <Textarea id="first_message" value={firstMessage} onChange={(e) => setFirstMessage(e.target.value)} placeholder="Escreva a mensagem que será enviada ao cliente agora" />
+            </div>
+          )}
           {error && <p className="text-sm text-red-600">{error}</p>}
-          <Button onClick={handleSubmit} disabled={saving} className="w-full">
-            Salvar
-          </Button>
+          {notice ? (
+            <>
+              <p role="alert" className="text-sm text-amber-700">{notice}</p>
+              <Button onClick={() => { setOpen(false); resetForm(); }} className="w-full">Fechar</Button>
+            </>
+          ) : (
+            <Button onClick={handleSubmit} disabled={saving || checking} className="w-full">
+              {newPhone && firstMessage.trim() ? "Salvar e enviar mensagem" : "Salvar"}
+            </Button>
+          )}
         </div>
       </DialogContent>
     </Dialog>

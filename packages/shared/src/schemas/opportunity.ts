@@ -5,7 +5,7 @@ const evidenceSchema = z.string().trim().min(1, "Evidência é obrigatória");
 const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Data deve estar no formato YYYY-MM-DD");
 const datetimeSchema = z.string().datetime({ offset: true });
 
-export const createOpportunitySchema = z
+export const createOpportunityBase = z
   .object({
     contact_id: z.string().uuid(),
     operation: z.enum(OPERATIONS),
@@ -32,16 +32,29 @@ export const createOpportunitySchema = z
     evidence: evidenceSchema.optional(),
     created_at: datetimeSchema.optional(),
     last_interaction_at: datetimeSchema.optional(),
-  })
-  .superRefine((data, ctx) => {
-    if (!isValidStage(data.operation, data.stage)) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        message: `Estágio "${data.stage}" não existe no funil "${data.operation}"`,
-        path: ["stage"],
-      });
-    }
   });
+
+const checkStage = (data: { operation: (typeof OPERATIONS)[number]; stage: string }, ctx: z.RefinementCtx) => {
+  if (!isValidStage(data.operation, data.stage)) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: `Estágio "${data.stage}" não existe no funil "${data.operation}"`,
+      path: ["stage"],
+    });
+  }
+};
+
+export const createOpportunitySchema = createOpportunityBase.superRefine(checkStage);
+
+/** "Nova oportunidade" iniciando a conversa pelo CRM: no lugar do contato vem o número digitado; a 1ª mensagem é livre e opcional. */
+export const startOpportunitySchema = createOpportunityBase
+  .omit({ contact_id: true })
+  .extend({
+    phone: z.string().trim().min(8, "Informe o número com DDD").max(30),
+    contact_name: z.string().trim().max(200).nullable().optional(),
+    first_message: z.string().trim().max(4000).nullable().optional(),
+  })
+  .superRefine(checkStage);
 
 export const updateOpportunitySchema = z.object({
   owner_id: z.string().uuid().nullable().optional(),

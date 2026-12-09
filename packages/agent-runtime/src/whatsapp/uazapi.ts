@@ -168,3 +168,20 @@ export async function uazapiFindMessages(
   }
   return out;
 }
+
+export type UazapiNumberCheck = { query: string; jid: string | null; isInWhatsapp: boolean; error: string | null };
+
+/** POST /chat/check: quais dos números estão no WhatsApp e qual o JID correto (resolve o 9º dígito). Só leitura; nada é enviado. */
+export async function uazapiCheckNumbers(token: string, numbers: string[], signal?: AbortSignal): Promise<UazapiNumberCheck[]> {
+  const { data } = await uazapiFetch("/chat/check", { token }, { body: { numbers }, signal: signal ?? AbortSignal.timeout(10_000) });
+  const rows: unknown[] = Array.isArray(data) ? data : [];
+  return rows.map((r) => {
+    const row = (r ?? {}) as Record<string, unknown>;
+    return {
+      query: typeof row.query === "string" ? row.query : "",
+      jid: typeof row.jid === "string" && row.jid ? row.jid : null,
+      isInWhatsapp: row.isInWhatsapp === true,
+      error: typeof row.error === "string" && row.error ? row.error : null,
+    };
+  });
+}
