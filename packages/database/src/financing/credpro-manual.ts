@@ -12,15 +12,19 @@ function reais(value:unknown):number|null{
 }
 function offers(value:unknown):BankResult['offers']{
  if(!value||typeof value!=='object')return [];const row=obj(value),entry=reais(row.valor_entrada);
- const match=typeof row.parcelas==='string'?row.parcelas.trim().match(/^(\d{1,3})\s*x\s+de\s+R\$\s*([\d.,]+)$/i):null;
- const amount=match?reais(match[2]):null;
- return entry!==null&&match&&Number(match[1])>0&&amount!==null&&amount>0?[{downPayment:entry,installments:Number(match[1]),installmentAmount:amount}]:[];
+ if(entry===null || typeof row.parcelas!=='string')return [];
+ return row.parcelas.split('|').flatMap(term=>{
+  const match=term.trim().match(/^(\d{1,3})\s*x\s+(?:de\s+)?R\$\s*([\d.,]+)$/i);
+  if(!match)return [];
+  const installments=Number(match[1]),amount=reais(match[2]);
+  return installments>0&&amount!==null&&amount>0?[{downPayment:entry,installments,installmentAmount:amount}]:[];
+ });
 }
 export type CredProManualResult={consultationId:number;state:'processing'|'completed';results:Array<{bank:string;status:BankResult['status']|'pending';providerStatus:string|null;offers:BankResult['offers']}>};
 export function normalizeCredProManualResult(data:unknown,mode:CredProMode,expectedBanks:string[]):CredProManualResult{
  const row=obj(data);modeOf(row,mode);const consultationId=id(row.consulta_id);
  if(!['processando','concluida'].includes(String(row.status))||!Array.isArray(row.resultados))return fail('invalid_response');
- const seen=new Set<string>(),allowed=['aprovado','recusado','simulacao','credencial_invalida','credencial_restricao','erro','manutencao','indisponivel'];
+ const seen=new Set<string>(),allowed=['aprovado','recusado','simulacao','credencial_invalida','credencial_restricao','sessao_interrompida','erro','manutencao','indisponivel'];
  const results=row.resultados.map(value=>{
   const bank=obj(value);if(typeof bank.banco!=='string'||!expectedBanks.includes(bank.banco)||seen.has(bank.banco))return fail('invalid_bank_result');seen.add(bank.banco);
   const status=bank.status;if(status!==null&&(typeof status!=='string'||!allowed.includes(status)))return fail('invalid_bank_status');
@@ -41,7 +45,7 @@ export class CredProManualClient{
   try{response=await this.#fetcher(`https://cred-pro.com/v1${path}`,{method:body?'POST':'GET',headers:{Authorization:`Bearer ${this.#key}`,'Content-Type':'application/json'},...(body?{body:JSON.stringify(body)}:{}),redirect:'error',signal:AbortSignal.timeout(10_000)});}catch{return fail(body?'creation_unknown':'transport_failed');}
   if(!response.ok){
    // Only documented rejection codes prove that creation did not occur.
-   const rejected:Record<number,string[]>={401:['chave_invalida'],402:['saldo_insuficiente'],422:['banco_nao_suportado','dados_invalidos','placa_invalida','veiculo_obrigatorio'],429:['limite_concorrencia','limite_taxa']};
+   const rejected:Record<number,string[]>={401:['chave_invalida'],402:['saldo_insuficiente'],422:['banco_nao_suportado','dados_invalidos','placa_invalida','veiculo_obrigatorio','zero_km_sem_banco'],429:['limite_concorrencia','limite_taxa']};
    let code:unknown;try{const error=await response.json() as {detail?:{erro?:{codigo?:unknown}}};code=error?.detail?.erro?.codigo;}catch{/* Unknown HTTP failure remains ambiguous. */}
    if(body&&typeof code==='string'&&rejected[response.status]?.includes(code))fail(`not_created_${response.status}`);
    fail(`http_${response.status}`);

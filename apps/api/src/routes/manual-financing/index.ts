@@ -79,17 +79,25 @@ export default async function manualFinancingRoutes(app:FastifyInstance){
   if(existing.error)throw Error('lookup');
   if(existing.data){if(existing.data.seller_id!==req.user.id||existing.data.fingerprint!==fingerprint)return reply.code(409).send({error:'Referência já utilizada. Confira o histórico.'});return publicCase(existing.data,open(existing.data.application_encrypted));}
   let application;
+  // This limits the lifetime of the prepared case, not the legal duration of consent.
+  const recordedAt=new Date();
+  let expires=new Date(recordedAt.getTime()+86400000).toISOString();
   if('scenario' in input)application=sandboxApplication(input.scenario,input.banks);
   else{
-   if(Date.parse(input.consent.expiresAt)<=Date.now())return reply.code(400).send({error:'A autorização deve ter validade futura.'});
+   if('expiresAt' in input.consent){
+    expires=input.consent.expiresAt;
+    if(Date.parse(expires)<=recordedAt.getTime())return reply.code(400).send({error:'A autorização deve ter validade futura.'});
+   }
    const vehicle=input.vehicle.source==='external'?input.vehicle:(await inventory(req.params.organizationId)).find(v=>v.id===('vehicleId' in input.vehicle?input.vehicle.vehicleId:0));
    if(!vehicle)return reply.code(409).send({notPrepared:true,error:'Veículo indisponível. Atualize o estoque ou informe um veículo avulso.'});
    const resolvedVehicle={...vehicle,...manualVehicleDetailsSchema.parse(input.vehicle),source:input.vehicle.source};
    const incompatibility=manualFinancingCompatibility(resolvedVehicle,input.banks);
    if(incompatibility)return reply.code(400).send({notPrepared:true,error:incompatibility});
-   application={...input,vehicle:resolvedVehicle};
+   const consent='source' in input.consent
+    ? {...input.consent,recordedAt:recordedAt.toISOString(),recordedBy:req.user.id,banks:input.banks}
+    : input.consent;
+   application={...input,consent,vehicle:resolvedVehicle};
   }
-  const expires='scenario' in input?new Date(Date.now()+86400000).toISOString():input.consent.expiresAt;
   const r=await db().from('manual_financing_cases').insert({organization_id:req.params.organizationId,seller_id:req.user.id,idempotency_key:key.data,fingerprint,config_revision:s.revision,account_hash:s.account_hash,mode:s.mode,banks:input.banks,application_encrypted:seal(application),credentials_encrypted:s.credentials_encrypted,consent_expires_at:expires}).select('*').single();
   // A simultaneous duplicate is recovered through history; never creates a provider request here.
   if(r.error)return reply.code(409).send({error:'Ficha não confirmada. Confira o histórico antes de preparar outra.'});

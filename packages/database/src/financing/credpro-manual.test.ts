@@ -7,6 +7,12 @@ describe('documented CredPro manual transport',()=>{
  it('uses only fixed documented HTTPS paths and rejects redirects',async()=>{const fetcher=vi.fn().mockResolvedValue(new Response(JSON.stringify({consulta_id:42,status:'processando'})));await new CredProManualClient('live','cpk_live_abcdefgh',fetcher).start({bancos:{PAN:{usuario:'x',senha:'x'}}});expect(fetcher.mock.calls[0][0]).toBe('https://cred-pro.com/v1/simulacoes');expect(fetcher.mock.calls[0][1].redirect).toBe('error');});
  it('requires a sandbox marker and forbids sandbox results in live mode',()=>{expect(()=>normalizeCredProManualResult(row,'sandbox',['PAN'])).toThrow('sandbox_unconfirmed');expect(()=>normalizeCredProManualResult({...row,sandbox:true},'live',['PAN'])).toThrow('wrong_environment');});
  it('returns only actual terms without fabricating 36 installments or exposing raw fields',()=>{const r=normalizeCredProManualResult({...row,cpf:'private-cpf'},'live',['PAN']);expect(r.results[0].offers).toEqual([{downPayment:9000,installments:48,installmentAmount:1120}]);expect(JSON.stringify(r)).not.toContain('private-cpf');});
+ it('reads multiple returned offers and distinguishes an interrupted PAN session from refusal',()=>{
+  const details={valor_entrada:'9.000,00',parcelas:'36x R$ 1.450,00 | 48x R$ 1.120,00'};
+  const result=normalizeCredProManualResult({...row,resultados:[{banco:'BV',status:'aprovado',dados:details},{banco:'PAN',status:'sessao_interrompida'}]},'live',['BV','PAN']);
+  expect(result.results[0].offers).toEqual([{downPayment:9000,installments:36,installmentAmount:1450},{downPayment:9000,installments:48,installmentAmount:1120}]);
+  expect(result.results[1].status).toBe('error');
+ });
  it('keeps credential/technical errors separate from refusal and requires all requested banks on completion',()=>{expect(normalizeCredProManualResult({...row,resultados:[{banco:'PAN',status:'credencial_invalida'}]},'live',['PAN']).results[0].status).toBe('error');expect(()=>normalizeCredProManualResult(row,'live',['PAN','C6'])).toThrow('incomplete_result');});
  it('only releases documented pre-creation failures, never generic HTTP failures',async()=>{
   const known=new CredProManualClient('sandbox','cpk_test_fakekey00',async()=>new Response(JSON.stringify({detail:{erro:{codigo:'chave_invalida',mensagem:'secret'}}}),{status:401}));
