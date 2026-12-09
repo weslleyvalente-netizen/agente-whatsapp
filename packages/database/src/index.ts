@@ -11,3 +11,5 @@ export {CredProManualClient,CredProManualError,normalizeCredProManualResult,type
 
 export {encryptCpf,hashCpf} from './crypto/cpf.js';
 export * from './queries/sales-attendance.js';
+
+export {providerPayload,providerModel} from './financing/provider-payload.js';

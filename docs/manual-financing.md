@@ -39,3 +39,12 @@ A etapa FIPE de cadastro/catálogo permanece em PR separado, aguardando validaç
 ## Verificação
 
 Testes de schema, transporte documentado, projeção segura, acesso por vendedor/org, não repetição e portões/revogação SQL. Builds API, worker e web verificados; nenhuma consulta real executada pelo agente. Teste conectado requer chave sandbox informada pelo gestor na própria tela.
+
+
+## Consulta automática durante o atendimento
+
+Aplicar a migração `20261209120000_conversation_financing.sql` antes de ativar `FINANCING_AI_ENABLED=true` no worker e na API. Sem essa opção, a Mariana conserva o atendimento anterior. O worker precisa da chave de cifragem já usada para CPF e da configuração pública do catálogo para veículos de estoque. O modo de testes do agente não disponibiliza a ferramenta de envio.
+
+Com o veículo e a qualificação completos, a Mariana prepara uma única ficha para a oportunidade. Usa todos os bancos configurados, compatíveis e disponíveis no diretório CredPro. Sem um banco elegível, orienta atendimento humano. O aceite vincula a lista, o veículo, os valores e a resposta AUTORIZO do contato à pergunta comprovadamente enviada. A janela operacional é de 24 horas. O worker usa o limite compartilhado da conta e registra uma intenção antes de transmitir. Resultado incerto exige conferência no histórico CredPro. Atualizações de resultado consultam o mesmo identificador.
+
+O vendedor atribuído vê o resumo acima das mensagens ao abrir a conversa. Pode encerrar a ficha ali. Um retorno pré-aprovado move o negócio aberto para Financiamento aprovado; todos os bancos recusados movem para Financiamento reprovado. Falhas e simulações sem decisão pedem conferência. A sugestão de negociar outra entrada não gera nova consulta. O resumo e as condições retornadas ficam no CRM. Esta rotina não inicia reconsulta de fim de mês.

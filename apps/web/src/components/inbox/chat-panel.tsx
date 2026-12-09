@@ -6,6 +6,7 @@ import { useRealtime } from "@/lib/realtime";
 import { apiFetch } from "@/lib/api";
 import { useRouter } from "next/navigation";
 import { MessageBubble } from "./message-bubble";
+import {ConversationFinancing} from "./conversation-financing";
 import { ChatHeader } from "./chat-header";
 import { SidePanel } from "./side-panel";
 import { Button } from "@/components/ui/button";
@@ -334,6 +335,7 @@ export function ChatPanel({ conversationId, onClose, onConversationChanged, comp
           />
         )}
 
+        {conversation && <ConversationFinancing key={conversation.id} conversationId={conversation.id} organizationId={conversation.organization_id}/>}
         {dragging && (
           <div className="pointer-events-none absolute inset-x-0 top-16 z-20 flex justify-center" aria-hidden>
             <span className="rounded-lg bg-[#00a884] px-3 py-1.5 text-xs font-medium text-white shadow-sm">Solte o arquivo para enviar</span>

@@ -76,3 +76,5 @@ export * from "./sales-attendance.js";
 export * from "./commitments.js";
 export * from "./proposal-metrics.js";
 export * from "./sweep-switch.js";
+
+export * from './automatic-financing.js';

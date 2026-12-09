@@ -16,6 +16,8 @@ import {
 } from "./send-registered-image.js";
 import { createUpdateConversationQualificationTool } from "./update-conversation-qualification.js";
 
+import {createPrepareFinancingTool} from "./prepare-financing.js";
+
 interface RegistryParams {
   organizationId: string;
   agentId: string;
@@ -156,6 +158,9 @@ export function buildToolsForAgent(params: RegistryParams): ToolSet {
       : createUpdateConversationQualificationTool({ contactId, conversationId, organizationId });
   }
 
+  if (!sandbox && toolsConfig.update_qualification && process.env.FINANCING_AI_ENABLED === 'true') {
+    tools.prepareFinancing = createPrepareFinancingTool({contactId, conversationId, organizationId});
+  }
   return markLastToolCacheable(tools);
 }
 

@@ -58,5 +58,5 @@ export class CredProManualClient{
  }
  async start(body:Record<string,unknown>){const data=await this.#request('/simulacoes',body);if(!['processando','concluida'].includes(String(data.status)))fail('creation_unknown');return id(data.consulta_id);}
  async result(consultationId:number,banks:string[]){const value=id(consultationId),result=normalizeCredProManualResult(await this.#request(`/simulacoes/${value}`),this.#mode,banks);if(result.consultationId!==value)fail('wrong_consultation');return result;}
- async banks(){const data=await this.#request('/bancos');if(!Array.isArray(data.bancos))return fail('invalid_response');return data.bancos.map((v:unknown)=>{const row=obj(v);if(typeof row.banco!=='string'||typeof row.disponivel_agora!=='boolean')return fail('invalid_response');return {bank:row.banco,available:row.disponivel_agora};});}
+ async banks(){const data=await this.#request('/bancos');if(!Array.isArray(data.bancos))return fail('invalid_response');return data.bancos.map((v:unknown)=>{const row=obj(v);if(typeof row.banco!=='string'||typeof row.disponivel_agora!=='boolean')return fail('invalid_response');return {bank:row.banco,available:row.disponivel_agora,...(typeof row.zero_km==='boolean'?{zeroKm:row.zero_km}:{})};});}
 }
