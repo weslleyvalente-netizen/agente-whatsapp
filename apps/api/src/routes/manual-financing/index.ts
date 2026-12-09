@@ -27,7 +27,7 @@ export default async function manualFinancingRoutes(app:FastifyInstance){
  async function setting(org:string){const r=await db().from('manual_financing_settings').select('*').eq('organization_id',org).maybeSingle();if(r.error)throw Error('settings');return r.data;}
  async function owned(req:FastifyRequest){
   const p=req.params as Params;if(!uuid.safeParse(p.caseId).success)return null;
-  let q=db().from('manual_financing_cases').select('*').eq('id',p.caseId).eq('organization_id',p.organizationId);
+  let q=db().from('manual_financing_cases').select('*').eq('id',p.caseId).eq('organization_id',p.organizationId).not('seller_id','is',null);
   if(!manager(req))q=q.eq('seller_id',req.user.id);
   const r=await q.maybeSingle();if(r.error)throw Error('case');return r.data;
  }
@@ -61,8 +61,35 @@ export default async function manualFinancingRoutes(app:FastifyInstance){
    return reply.code(503).send({error:error instanceof CredProManualError?(messages[error.code]??'Conexão não confirmada. Confira a chave e a disponibilidade da CredPro.'):'Conexão não confirmada. Confira a configuração.'});
   }
  });
+ async function assignedConversationFinancing(org:string,conversation:string,user:string){
+  if(process.env.FINANCING_AI_ENABLED!=='true'||!uuid.safeParse(conversation).success)return null;
+  const lookup=await db().from('conversation_financing').select('id,opportunity_id,application_encrypted,banks,expires_at,cancelled_at,case_id,conversations!inner(assigned_to),opportunities!inner(owner_id)').eq('conversation_id',conversation).eq('organization_id',org).order('prepared_at',{ascending:false}).limit(1).maybeSingle();
+  if(lookup.error)throw Error('summary');
+  const row=lookup.data;if(!row)return null;
+  const owner=(row.conversations as unknown as {assigned_to:string|null}).assigned_to??(row.opportunities as unknown as {owner_id:string|null}).owner_id;
+  return owner===user?row:null;
+ }
+ app.post<{Params:{organizationId:string;conversationId:string}}>(prefix+'/conversations/:conversationId/cancel',async(req,reply)=>{
+  const {organizationId,conversationId}=req.params;
+  const row=await assignedConversationFinancing(organizationId,conversationId,req.user.id);
+  if(!row)return reply.code(404).send({error:'Ficha indisponível.'});
+  const result=await db().rpc('cancel_conversation_financing',{p_id:row.id,p_actor:req.user.id});
+  if(result.error||!result.data)return reply.code(409).send({error:'Não foi possível encerrar a ficha.'});
+  return {cancelled:true};
+ });
+ app.get<{Params:{organizationId:string;conversationId:string}}>(prefix+'/conversations/:conversationId',async(req)=>{
+  const {organizationId,conversationId}=req.params;
+  const row=await assignedConversationFinancing(organizationId,conversationId,req.user.id);
+  if(!row)return {summary:null};
+  const item=row.case_id?await db().from('manual_financing_cases').select('state,results,revoked_at').eq('id',row.case_id).eq('organization_id',organizationId).eq('ai_origin',true).single():null;
+  if(item?.error)throw Error('summary');
+  const revoked=row.cancelled_at||item?.data?.revoked_at||(!row.case_id&&Date.parse(row.expires_at)<=Date.now());
+  if(revoked)return {summary:null};
+  const application=open(row.application_encrypted);
+  return {summary:{model:[application.vehicle.marca,application.vehicle.modelo].join(' '),down:application.downPayment,banks:row.banks,state:item?.data?.state??'awaiting_consent',results:item?.data?.results??[]}};
+ });
  app.get<{Params:Params}>(prefix+'/cases',async(req)=>{
-  let q=db().from('manual_financing_cases').select('*').eq('organization_id',req.params.organizationId).order('created_at',{ascending:false}).limit(50);
+  let q=db().from('manual_financing_cases').select('*').not('seller_id','is',null).eq('organization_id',req.params.organizationId).order('created_at',{ascending:false}).limit(50);
   if(!manager(req))q=q.eq('seller_id',req.user.id);
   const r=await q;if(r.error)throw Error('history');return {cases:(r.data??[]).map(row=>publicCase(row,open(row.application_encrypted)))};
  });

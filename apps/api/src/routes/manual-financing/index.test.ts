@@ -4,13 +4,14 @@ const org='00000000-0000-0000-0000-000000000001',id='00000000-0000-0000-0000-000
 const state=vi.hoisted(()=>({role:'member',user:'seller',org:'00000000-0000-0000-0000-000000000001',row:null as any,settings:null as any,gate:true,post:vi.fn(),banks:vi.fn(),rpc:vi.fn(),queries:[] as any[],catalogSelect:vi.fn()}));
 vi.mock('@supabase/supabase-js',()=>({createClient:()=>({from:()=>({select:(columns:string)=>{state.catalogSelect(columns);return {eq:()=>({order:()=>({limit:async()=>({data:[{id:7,tipo:'moto',marca:'Honda',modelo:'CG 160',ano:2025,preco:21000}],error:null})})})};}})})}));
 vi.mock('../../middleware/auth.js',()=>({authMiddleware:async(req:any)=>{req.user={id:state.user,memberships:[{organization_id:state.org,role:state.role}]};}}));
-vi.mock('@aula-agente/database',()=>({
+vi.mock('@aula-agente/database',async(importOriginal)=>({
+ ...await importOriginal<typeof import('@aula-agente/database')>(),
  encryptCpf:(s:string)=>'sealed:'+s,decryptCpf:(s:string)=>s.replace(/^sealed:/,''),hashCpf:()=> 'a'.repeat(64),
  CredProManualClient:class{start=state.post;banks=state.banks;},CredProManualError:class extends Error{constructor(readonly code:string){super(code);}},
  getAdminClient:()=>({rpc:async(name:string,args:any)=>{state.rpc(name,args);return {data:name==='manual_financing_gate'?state.gate:true,error:null};},from:(table:string)=>{
   const filters:Record<string,unknown>={};let mutation:any;
   const result=()=>{state.queries.push({table,filters,mutation});const row=table==='manual_financing_settings'?state.settings:mutation?.application_encrypted?{id,state:'prepared',...mutation}:state.row;return {data:row&&(!filters.seller_id||filters.seller_id===row.seller_id)?row:null,error:null};};
-  const q:any={select:()=>q,eq:(k:string,v:unknown)=>{filters[k]=v;return q;},maybeSingle:async()=>result(),single:async()=>result(),insert:(v:any)=>{mutation=v;return q;},update:(v:any)=>{mutation=v;return q;},upsert:(v:any)=>{mutation=v;return q;},then:(resolve:any)=>Promise.resolve(result()).then(resolve)};return q;
+  const q:any={not:()=>q,select:()=>q,eq:(k:string,v:unknown)=>{filters[k]=v;return q;},order:()=>q,limit:()=>q,maybeSingle:async()=>result(),single:async()=>result(),insert:(v:any)=>{mutation=v;return q;},update:(v:any)=>{mutation=v;return q;},upsert:(v:any)=>{mutation=v;return q;},then:(resolve:any)=>Promise.resolve(result()).then(resolve)};return q;
  }})
 }));
 import routes from './index.js';
@@ -27,6 +28,17 @@ describe('manual financing authorization and dispatch',()=>{
  it('rejects customer payload in sandbox before any provider request',async()=>{const app=Fastify();await app.register(routes);const r=await app.inject({method:'POST',url:`/organizations/${org}/manual-financing/cases`,headers:{'idempotency-key':id},payload:{scenario:'approved',banks:['PAN'],customer:{cpf:'52998224725'}}});expect(r.statusCode).toBe(400);expect(state.post).not.toHaveBeenCalled();await app.close();});
  it('identifies connection failures without exposing provider response or credentials',async()=>{state.role='owner';state.settings={...state.settings,account_hash:'a'.repeat(64),credentials_encrypted:'sealed:'+JSON.stringify({key:'cpk_test_fakekey00'})};state.banks.mockRejectedValue(new CredProManualError('sandbox_unconfirmed'));const r=await inject('/settings/test');expect(r.statusCode).toBe(503);expect(r.body).toContain('não identificou a resposta como sandbox');expect(r.body).not.toContain('cpk_test');state.banks.mockRejectedValue(Error('secret-key'));const unknown=await inject('/settings/test');expect(unknown.body).not.toContain('secret-key');});
 
+ it('does not reveal private summaries to another seller or manager',async()=>{
+  vi.stubEnv('FINANCING_AI_ENABLED','true');
+  try{
+   state.row={...state.row,conversations:{assigned_to:'assigned'},opportunities:{owner_id:'former'},case_id:null};
+   for(const role of ['member','owner']){
+    state.role=role;expect((await inject('/conversations/'+id,'GET')).json()).toEqual({summary:null});
+   }
+   state.user='assigned';const res=await inject('/conversations/'+id,'GET');
+   expect(res.json().summary.model).toBe('Honda CG');expect(res.body).not.toContain('11111111119');expect(res.body).not.toContain('sealed');
+  }finally{vi.unstubAllEnvs();}
+ });
  function liveVehicle(vehicle:any,banks=['PAN']){
   state.row.mode='live';state.row.banks=banks;
   state.row.application_encrypted='sealed:'+JSON.stringify({customer:{name:'Exemplo',cpf:'52998224725',phone:'11999990000',birthDate:'1985-03-15',hasDriverLicense:true},vehicle,banks});
