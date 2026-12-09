@@ -18,6 +18,6 @@ it('prepares one exact question for all eligible banks without exposing identity
  mock.rpc.mockResolvedValue({data:true});
  const tool=createPrepareFinancingTool({contactId:'contact',conversationId:'conversation',organizationId:'org'});
  const out=await (tool.execute as Function)({source:'external',tipo:'moto',marca:'Honda',modelo:'CG 160',condicao:'novo',ano:2026,preco:18000,useCustomerPlate:false});
- expect(out).toContain('Bradesco Turbo?');expect(out).toContain('AUTORIZO');expect(out).not.toMatch(/52998224725|5511999991111|fixture|\bBV\b|\bPAN\b/);
+ expect(out).toContain('bancos parceiros para uma análise de crédito');expect(out).not.toMatch(/Bradesco Turbo|AUTORIZO/i);expect(out).not.toMatch(/52998224725|5511999991111|fixture|\bBV\b|\bPAN\b/);
  expect(mock.rpc).toHaveBeenLastCalledWith('prepare_conversation_financing',expect.objectContaining({p_banks:['Bradesco Turbo'],p_question:out,p_application:'<encrypted>'}));
 });

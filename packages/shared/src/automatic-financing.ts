@@ -10,8 +10,8 @@ export function automaticFinancingBanks(configured:readonly string[], directory:
     return manualFinancingCompatibility(vehicle,[name]) ? [] : [bank.data];
   });
 }
-export function financingConsentQuestion(model:string, year:number, down:number, banks:readonly string[], details:{price:number;condicao:string}) {
+export function financingConsentQuestion(model:string, year:number, down:number, details:{price:number;condicao:string}) {
   const money=down.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' ');
   const price=details.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' ');
-  return `Para financiar ${model} (${year}, ${details.condicao==='novo'?'0 km':'usado'}) por ${price}, com entrada de ${money}, você autoriza a Moto e Trilha a compartilhar seus dados com a CredPro e consultar seu crédito uma vez nos bancos ${banks.join(', ')}? Responda AUTORIZO para continuar.`;
+  return `Posso enviar sua ficha pela CredPro aos bancos parceiros para uma análise de crédito do financiamento de ${model} (${year}, ${details.condicao==='novo'?'0 km':'usado'}), no valor de ${price}, com entrada de ${money}?`;
 }

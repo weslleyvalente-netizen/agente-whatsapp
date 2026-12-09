@@ -17,6 +17,7 @@ beforeAll(async()=>{
  insert into organizations values('${org}');`);
  await db.exec(migration('20261022124000_manual_financing'));
  await db.exec(migration('20261209120000_conversation_financing'));
+ await db.exec(migration('20261209135344_natural_financing_reply'));
  rev=(await q("insert into manual_financing_settings(organization_id,mode,enabled,credentials_encrypted,account_hash,banks,updated_by) values($1,'live',true,'sealed',$2,array['BV','PAN'],$3) returning revision",[org,account,seller]))[0].revision;
 },30000);
 afterAll(()=>db.close());
@@ -38,6 +39,15 @@ describe('single WhatsApp financing request',()=>{
   const f=await fixture();await f.msg('contact','AUTORIZO');expect(await f.accept()).toBeNull();
   await f.msg('agent','Outra pergunta');await f.msg('contact','AUTORIZO');expect(await f.accept()).toBeNull();
   await f.msg('agent','Pergunta exata');await f.msg('contact','não autorizo');expect(await f.accept()).toBeNull();
+ });
+ it.each([['Pode enviar!',true],['Sim',true],['pode consultar?',false],['sim, mas só no BV',false],['não pode enviar',false],['entrada 4 mil',false]])('validates the entire contextual answer %s',async(reply,allowed)=>{
+  const f=await fixture();const question='Posso enviar sua ficha pela CredPro aos bancos parceiros para uma análise de crédito do financiamento de Honda CG?';
+  await q('update conversation_financing set question=$2 where id=$1',[f.id,question]);
+  await f.msg('agent','Outro assunto?');await f.msg('contact',reply);expect(await f.accept()).toBeNull();
+  await f.msg('agent',question);await f.msg('contact',reply);expect(Boolean(await f.accept())).toBe(allowed);
+ });
+ it('honors the original instructions on already presented cases',async()=>{
+  const f=await fixture();await f.msg('agent','Pergunta exata');await f.msg('contact','Sim');expect(await f.accept()).toBeNull();
  });
  it('records one case and calls the shared paid intent gate once',async()=>{
   const f=await fixture();await f.msg('agent','Pergunta exata');await f.msg('contact','Autorizo!');

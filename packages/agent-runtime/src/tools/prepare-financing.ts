@@ -12,7 +12,7 @@ const vehicleInput=manualVehicleSchema.omit({source:true,placa:true}).extend({
 });
 export function createPrepareFinancingTool(context:Context):Tool{
  return tool({
-  description:'No atendimento de financiamento, após registrar a qualificação, use os dados reais do veículo escolhido (estoque ou avulso) para preparar a autorização. Nunca estime dados. Se o cliente informou placa, peça que envie apenas a placa em mensagem de texto. Quando a ferramenta devolver uma pergunta, envie-a exatamente como retornada, sozinha. O sistema reconhece o aceite e faz o envio. Pode encaminhar ao consultor enquanto os bancos respondem. Resultados são internos.',
+  description:'No atendimento de financiamento, após registrar a qualificação, use os dados reais do veículo escolhido (estoque ou avulso) para preparar a autorização. Nunca estime dados. Se o cliente informou placa, peça que envie apenas a placa em mensagem de texto. Quando a ferramenta devolver uma pergunta, envie-a exatamente como retornada, sozinha. Não liste bancos nem exija palavra específica. O sistema registra a resposta direta do cliente. Pode encaminhar ao consultor enquanto os bancos respondem. Resultados são internos.',
   inputSchema:vehicleInput,
   execute:async input=>{
    try {
@@ -57,8 +57,8 @@ export function createPrepareFinancingTool(context:Context):Tool{
     if(!banks.length)return 'Nenhum banco configurado está disponível para este veículo. Encaminhe ao vendedor.';
     const desiredCredit=Math.round((vehicle.preco-down)*100)/100;
     const application={customer:validCustomer.data,vehicle:{...vehicle,source},desiredCredit,downPayment:down,banks};
-    const question=financingConsentQuestion([vehicle.marca,vehicle.modelo,vehicle.versao].filter(Boolean).join(' '),vehicle.ano,down,banks,{price:vehicle.preco,condicao:vehicle.condicao});
-    const saved=await db.rpc('prepare_conversation_financing',{p_org:org,p_conversation:conversation,p_opportunity:q.data.opportunity_id,p_revision:settings.revision,p_banks:banks,p_question:question,p_application:encryptCpf(JSON.stringify(application)),p_fingerprint:hashCpf(JSON.stringify(application))});
+    const question=financingConsentQuestion([vehicle.marca,vehicle.modelo,vehicle.versao].filter(Boolean).join(' '),vehicle.ano,down,{price:vehicle.preco,condicao:vehicle.condicao});
+    const saved=await db.rpc('prepare_conversation_financing',{p_org:org,p_conversation:conversation,p_opportunity:q.data.opportunity_id,p_revision:settings.revision,p_banks:banks,p_question:question,p_application:encryptCpf(JSON.stringify(application)),p_fingerprint:hashCpf(JSON.stringify({application,question}))});
     if(saved.error||!saved.data)return 'Ficha já encaminhada ou negócio indisponível. Confira com o vendedor.';
     return question;
    } catch {return 'Não foi possível preparar a ficha. Encaminhe ao vendedor.';}
