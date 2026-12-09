@@ -13,5 +13,11 @@ export function automaticFinancingBanks(configured:readonly string[], directory:
 export function financingConsentQuestion(model:string, year:number, down:number, details:{price:number;condicao:string}) {
   const money=down.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' ');
   const price=details.price.toLocaleString('pt-BR',{style:'currency',currency:'BRL'}).replace(/\u00a0/g,' ');
-  return `Posso enviar sua ficha pela CredPro aos bancos parceiros para uma análise de crédito do financiamento de ${model} (${year}, ${details.condicao==='novo'?'0 km':'usado'}), no valor de ${price}, com entrada de ${money}?`;
+  return `Posso enviar sua ficha aos bancos parceiros para análise de crédito da compra de ${model} (${year}, ${details.condicao==='novo'?'0 km':'usado'}), no valor de ${price}, com entrada de ${money}?`;
 }
+
+export const financingIntakeRequests = {
+  both: 'Se estiver de acordo, me envie seu CPF e sua data de nascimento.',
+  cpf: 'Se estiver de acordo, me envie seu CPF.',
+  birthDate: 'Se estiver de acordo, me envie sua data de nascimento.',
+} as const;

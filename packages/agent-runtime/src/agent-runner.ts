@@ -255,6 +255,7 @@ export async function runAgent(params: RunAgentParams): Promise<RunAgentResult> 
   const history = formatHistoryForLLM(messages);
 
   const system = buildCacheableSystemMessages(agent.system_prompt, new Date(), params.contactName, params.afterHoursPending === true, params.afterHoursReopensAt);
+  if (tools.prepareFinancing) system.push({ role: "system", content: "No financiamento, confirme o veículo e a entrada e registre a qualificação. Antes de pedir CPF ou nascimento, use prepareFinancing e envie a pergunta retornada exatamente como veio, em uma mensagem. Registre os dados respondidos e chame prepareFinancing novamente. Preserve o veículo escolhido. Os nomes da plataforma e dos bancos ficam internos." });
   const initialMessages = [...history, buildFinalTurnMessage(currentMessage)];
   const result = await generateText({
     model,

@@ -10,9 +10,9 @@ beforeAll(async()=>{
  await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;
  create table organizations(id uuid primary key);
  create table conversations(id uuid primary key, organization_id uuid,contact_id uuid,status text default 'open',is_human_takeover boolean default false,assigned_to uuid);
- create table opportunities(id uuid primary key,organization_id uuid,contact_id uuid,operation text default 'financing',status text default 'open',stage text default 'qualification',owner_id uuid,next_action text, waiting_on text,last_progress_at timestamptz);
+ create table opportunities(id uuid primary key,created_at timestamptz default now(),organization_id uuid,contact_id uuid,operation text default 'financing',status text default 'open',stage text default 'qualification',owner_id uuid,next_action text, waiting_on text,last_progress_at timestamptz);
  create table conversation_qualifications(organization_id uuid,conversation_id uuid,opportunity_id uuid);
- create table messages(id uuid primary key default gen_random_uuid(),organization_id uuid,conversation_id uuid,role text,content text,created_at timestamptz default clock_timestamp(),evolution_message_id text default 'delivered',metadata jsonb);
+ create table messages(id uuid primary key default gen_random_uuid(),organization_id uuid,conversation_id uuid,role text,content text,media_type text,created_at timestamptz default clock_timestamp(),evolution_message_id text default 'delivered',metadata jsonb);
  create table opportunity_events(organization_id uuid,opportunity_id uuid,event_type text,previous_value jsonb,new_value jsonb,evidence text,changed_by_type text);
  insert into organizations values('${org}');`);
  await db.exec(migration('20261022124000_manual_financing'));
@@ -41,10 +41,18 @@ describe('single WhatsApp financing request',()=>{
   await f.msg('agent','Pergunta exata');await f.msg('contact','não autorizo');expect(await f.accept()).toBeNull();
  });
  it.each([['Pode enviar!',true],['Sim',true],['pode consultar?',false],['sim, mas só no BV',false],['não pode enviar',false],['entrada 4 mil',false]])('validates the entire contextual answer %s',async(reply,allowed)=>{
-  const f=await fixture();const question='Posso enviar sua ficha pela CredPro aos bancos parceiros para uma análise de crédito do financiamento de Honda CG?';
+  const f=await fixture();const question='Posso enviar sua ficha aos bancos parceiros para análise de crédito da compra de Honda CG?';
   await q('update conversation_financing set question=$2 where id=$1',[f.id,question]);
   await f.msg('agent','Outro assunto?');await f.msg('contact',reply);expect(await f.accept()).toBeNull();
   await f.msg('agent',question);await f.msg('contact',reply);expect(Boolean(await f.accept())).toBe(allowed);
+ });
+ it.each([false,true])('rechecks the entire intake sequence before accepting (interrupted=%s)',async(interrupted)=>{
+  const f=await fixture(), suffix='Se estiver de acordo, me envie seu CPF e sua data de nascimento.';
+  await f.msg('agent','Pergunta exata '+suffix);await f.msg('contact','52998224725');await f.msg('contact','01/01/1990');
+  const ids=(await q('select id from messages where conversation_id=$1 order by created_at,id',[f.conv])).map(row=>row.id);
+  if(interrupted)await f.msg('contact','Espere');
+  const acceptIntake=async()=>(await q('select accept_financing_intake($1,$2,$3,$4,$5,$6,$7) id',[org,f.conv,f.opp,'hash',ids[0],ids.slice(1),suffix]))[0].id;
+  const result=await acceptIntake();expect(Boolean(result)).toBe(!interrupted);expect(await acceptIntake()).toBe(result);
  });
  it('honors the original instructions on already presented cases',async()=>{
   const f=await fixture();await f.msg('agent','Pergunta exata');await f.msg('contact','Sim');expect(await f.accept()).toBeNull();
