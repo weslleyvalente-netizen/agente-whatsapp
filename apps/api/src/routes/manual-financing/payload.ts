@@ -3,7 +3,7 @@
 export function providerPayload(application:any,credentials:any,mode:'sandbox'|'live'){
  const v=application.vehicle,c=application.customer;
  return {cpf:c.cpf,celular:c.phone,data_nascimento:c.birthDate,tipo_veiculo:v.tipo,possui_cnh:c.hasDriverLicense,
-  veiculo_marca:v.marca,veiculo_modelo:providerModel(v.modelo,v.versao),veiculo_ano:v.ano,
+  veiculo_marca:v.marca,veiculo_modelo:providerModel(v.modelo,v.versao),veiculo_ano:v.condicao==='novo'?3200:v.ano,
   ...(v.placa?{placa:v.placa}:{}),
   ...(application.desiredCredit?{valor_desejado:application.desiredCredit}:{}),
   bancos:Object.fromEntries(application.banks.map((bank:string)=>{const b=mode==='sandbox'?{username:'x',password:'x'}:credentials.banks.find((b:any)=>b.bank===bank);if(!b)throw Error('bank');return [bank,{usuario:b.username,senha:b.password}];}))};

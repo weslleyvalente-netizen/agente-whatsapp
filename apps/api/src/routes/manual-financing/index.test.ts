@@ -46,9 +46,9 @@ describe('manual financing authorization and dispatch',()=>{
   expect(r.body).not.toContain('ABC1D23');expect(r.json().vehicle).toMatchObject({condicao:'usado',hasPlate:true});
  });
  it('keeps other banks available for a new motorcycle without a plate',async()=>{
-  liveVehicle({source:'external',tipo:'moto',marca:'Honda',modelo:'CG',ano:2026,preco:21000,condicao:'novo'},['BV']);
+  liveVehicle({source:'external',tipo:'moto',marca:'Honda',modelo:'CG',ano:2026,preco:21000,condicao:'novo'},['Bradesco Turbo']);
   expect((await inject('/cases/'+id+'/start')).statusCode).toBe(200);expect(state.post).toHaveBeenCalledTimes(1);
-  expect(state.post.mock.calls[0][0]).not.toHaveProperty('placa');
+  expect(state.post.mock.calls[0][0]).not.toHaveProperty('placa');expect(state.post.mock.calls[0][0].veiculo_ano).toBe(3200);
  });
  it('requires legacy prepared live cases to be reviewed again, without resubmitting old cases',async()=>{
   liveVehicle({source:'external',tipo:'moto',marca:'Honda',modelo:'CG',ano:2025,preco:21000,placa:'ABC1D23'});
@@ -66,10 +66,14 @@ describe('manual financing authorization and dispatch',()=>{
    state.row=null;state.settings={enabled:true,mode:'live',banks:['PAN'],credentials_encrypted:'sealed:fake',revision:id,account_hash:'a'.repeat(64)};
    const app=Fastify();await app.register(routes);
    try{
-    const r=await app.inject({method:'POST',url:`/organizations/${org}/manual-financing/cases`,headers:{'idempotency-key':id},payload:{customer:{name:'Exemplo',cpf:'52998224725',phone:'11999990000',birthDate:'1985-03-15',hasDriverLicense:true},vehicle:{source:'stock',vehicleId:7,condicao:'usado',placa:'abc-1d23'},banks:['PAN'],consent:{confirmed:true,evidence:'Autorização fictícia para teste local',expiresAt:'2030-12-31T18:00:00Z'}}});
+    const r=await app.inject({method:'POST',url:`/organizations/${org}/manual-financing/cases`,headers:{'idempotency-key':id},payload:{customer:{name:'Exemplo',cpf:'52998224725',phone:'11999990000',birthDate:'1985-03-15',hasDriverLicense:true},vehicle:{source:'stock',vehicleId:7,condicao:'usado',placa:'abc-1d23'},banks:['PAN'],consent:{confirmed:true,source:'seller_attestation',scope:'single_submission'}}});
     expect(r.statusCode).toBe(201);expect(r.body).not.toContain('ABC1D23');
     expect(state.catalogSelect).toHaveBeenCalledWith('id,marca,modelo,ano,preco,tipo');
     const sealed=state.queries.find(q=>q.mutation?.application_encrypted).mutation.application_encrypted;
+    const mutation=state.queries.find(q=>q.mutation?.application_encrypted).mutation;
+    const saved=JSON.parse(sealed.slice('sealed:'.length));
+    expect(saved.consent).toMatchObject({confirmed:true,source:'seller_attestation',scope:'single_submission',banks:['PAN'],recordedBy:mutation.seller_id});
+    expect(Date.parse(mutation.consent_expires_at)-Date.parse(saved.consent.recordedAt)).toBe(86400000);
     expect(JSON.parse(sealed.replace(/^sealed:/,'' )).vehicle).toMatchObject({marca:'Honda',condicao:'usado',placa:'ABC1D23'});
     expect(state.post).not.toHaveBeenCalled();
    }finally{await app.close();}

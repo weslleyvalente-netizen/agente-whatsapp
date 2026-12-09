@@ -3,6 +3,12 @@ import {manualLiveSchema,manualSandboxSchema,manualSettingsSchema} from './manua
 const person={name:'Cliente exemplo',cpf:'52998224725',phone:'11999990000',birthDate:'1985-03-15',hasDriverLicense:true};
 const form={customer:person,vehicle:{source:'external',tipo:'moto',marca:'Honda',modelo:'CG 160',ano:2025,preco:21000,condicao:'usado',placa:'abc-1d23'},banks:['PAN'],consent:{confirmed:true,evidence:'Autorização registrada no atendimento',expiresAt:'2030-12-31T18:00:00Z'}};
 describe('manual financing input',()=>{
+ it('accepts a seller attestation only for a single specific submission',()=>{
+  const consent={confirmed:true,source:'seller_attestation',scope:'single_submission'};
+  expect(manualLiveSchema.safeParse({...form,consent}).success).toBe(true);
+  expect(manualLiveSchema.safeParse({...form,consent:{...consent,confirmed:false}}).success).toBe(false);
+  expect(manualLiveSchema.safeParse({...form,consent:{...consent,scope:'recurring'}}).success).toBe(false);
+ });
  it('requires explicit consent and exactly one vehicle source',()=>{expect(manualLiveSchema.safeParse(form).success).toBe(true);expect(manualLiveSchema.safeParse({...form,consent:{...form.consent,confirmed:false}}).success).toBe(false);expect(manualLiveSchema.safeParse({...form,vehicle:{...form.vehicle,vehicleId:7}}).success).toBe(false);});
  it('validates CPF, date, phone, year, positive price and duplicate banks',()=>{for(const invalid of [{...form,customer:{...person,cpf:'11111111111'}},{...form,customer:{...person,birthDate:'2025-02-30'}},{...form,customer:{...person,phone:'123'}},{...form,vehicle:{...form.vehicle,ano:1800}},{...form,vehicle:{...form.vehicle,preco:0}},{...form,banks:['PAN','PAN']}])expect(manualLiveSchema.safeParse(invalid).success).toBe(false);});
  it('allows private vehicle details on stock references without trusting catalog fields from the browser',()=>{expect(manualLiveSchema.parse({...form,vehicle:{source:'stock',vehicleId:7,condicao:'usado',placa:'abc-1d23'}}).vehicle).toEqual({source:'stock',vehicleId:7,condicao:'usado',placa:'ABC1D23'});expect(manualLiveSchema.safeParse({...form,vehicle:{source:'stock',vehicleId:7,condicao:'usado',preco:1}}).success).toBe(false);});
