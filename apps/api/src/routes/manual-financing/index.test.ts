@@ -22,6 +22,34 @@ describe('manual financing authorization and dispatch',()=>{
  it('blocks cross-organization before reading database',async()=>{state.org=id;expect((await inject('/cases/'+id+'/start')).statusCode).toBe(403);expect(state.queries).toHaveLength(0);expect(state.post).not.toHaveBeenCalled();});
  it('blocks another seller even with the organization isolation flag disabled',async()=>{state.user='other';expect((await inject('/cases/'+id+'/start')).statusCode).toBe(404);expect(state.post).not.toHaveBeenCalled();});
  it('only allows managers to write credentials',async()=>{expect((await inject('/settings','PUT',{key:'secret'})).statusCode).toBe(403);expect(state.queries).toHaveLength(0);});
+ describe('editing saved credentials',()=>{
+  const saved={mode:'live',enabled:true,key:'cpk_live_testaccount01',banks:[
+   {bank:'BV',username:'user-bv',password:'old-bv'},{bank:'C6',username:'user-c6',password:'old-c6'}]};
+  beforeEach(()=>{
+   state.role='owner';
+   state.settings={...state.settings,revision:id,mode:'live',banks:['BV','C6'],credentials_encrypted:'sealed:'+JSON.stringify(saved)};
+  });
+  const edit={mode:'live',enabled:true,revision:id,banks:[{bank:'BV'},{bank:'C6',password:'new-c6'}]};
+  it('changes only the supplied password and never returns secrets',async()=>{
+   const info=await inject('','GET');expect(info.json().settings).toEqual({mode:'live',enabled:true,revision:id,banks:['BV','C6']});
+   const r=await inject('/settings','PUT',edit);expect(r.json()).toEqual({saved:true});
+   const write=state.queries.find(item=>item.mutation);
+   expect(write.filters).toMatchObject({organization_id:org,revision:id});
+   expect(JSON.parse(write.mutation.credentials_encrypted.slice(7))).toEqual({...saved,banks:[saved.banks[0],{...saved.banks[1],password:'new-c6'}]});
+   expect(state.post).not.toHaveBeenCalled();
+  });
+  it('rejects stale settings, incomplete new banks and reuse across environments',async()=>{
+   for(const [body,status] of [[{...edit,revision:org},409],[{...edit,banks:[...edit.banks,{bank:'PAN'}]},400],[{...edit,mode:'sandbox',banks:[]},400]] as const){
+    expect((await inject('/settings','PUT',body)).statusCode).toBe(status);
+   }
+   expect(state.queries.some(item=>item.mutation)).toBe(false);
+  });
+  it('removes a deliberately deselected bank',async()=>{
+   expect((await inject('/settings','PUT',{...edit,banks:[{bank:'C6'}]})).statusCode).toBe(200);
+   const write=state.queries.find(item=>item.mutation).mutation;
+   expect(write.banks).toEqual(['C6']);expect(JSON.parse(write.credentials_encrypted.slice(7)).banks).toEqual([saved.banks[1]]);
+  });
+ });
  it('never posts provider request when gate refuses consent/config/rate claim',async()=>{state.gate=false;expect((await inject('/cases/'+id+'/start')).statusCode).toBe(409);expect(state.post).not.toHaveBeenCalled();});
  it('does not resend existing processing or uncertain consultations',async()=>{for(const status of ['submitting','processing','creation_unknown','completed','cancelled']){state.row.state=status;expect((await inject('/cases/'+id+'/start')).statusCode).toBe(200);}expect(state.post).not.toHaveBeenCalled();expect(state.rpc).not.toHaveBeenCalled();});
  it('makes only one provider POST and records ambiguity without raw error leakage',async()=>{state.post.mockRejectedValue(Error('password-VERY-SECRET'));const response=await inject('/cases/'+id+'/start');expect(state.post).toHaveBeenCalledTimes(1);expect(state.rpc.mock.calls[0][0]).toBe('manual_financing_gate');expect(state.queries.some(q=>q.mutation?.state==='creation_unknown')).toBe(true);expect(response.body).not.toContain('VERY-SECRET');});

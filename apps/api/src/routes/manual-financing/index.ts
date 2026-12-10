@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {createClient} from '@supabase/supabase-js';
 import {z} from 'zod';
-import {manualLiveSchema,manualSandboxSchema,manualSettingsSchema,manualVehicleDetailsSchema,manualFinancingCompatibility} from '@aula-agente/shared';
+import {bankSchema,type ManualSettingsInput,manualLiveSchema,manualSandboxSchema,manualSettingsSchema,manualVehicleDetailsSchema,manualFinancingCompatibility} from '@aula-agente/shared';
 import {getAdminClient,encryptCpf,decryptCpf,hashCpf,CredProManualClient,CredProManualError} from '@aula-agente/database';
 import {authMiddleware} from '../../middleware/auth.js';
 import {isManager} from '../../lib/lead-visibility.js';
@@ -12,6 +12,11 @@ type Params={organizationId:string;caseId:string};
 const prefix='/organizations/:organizationId/manual-financing';
 const seal=(v:unknown)=>encryptCpf(JSON.stringify(v));
 const open=(v:string)=>JSON.parse(decryptCpf(v));
+
+const settingsEdit=z.object({
+ revision:uuid.nullable(),mode:z.enum(['live','sandbox']),enabled:z.boolean(),key:z.string().max(256).optional(),
+ banks:z.array(z.object({bank:bankSchema,username:z.string().max(256).optional(),password:z.string().max(512).optional()}).strict()).max(17),
+}).strict();
 
 export default async function manualFinancingRoutes(app:FastifyInstance){
  app.addHook('onRequest',async(_req,reply)=>{reply.header('Cache-Control','no-store');});
@@ -41,14 +46,36 @@ export default async function manualFinancingRoutes(app:FastifyInstance){
  app.get<{Params:Params}>(prefix,async(req)=>{
   const s=await setting(req.params.organizationId);
   let vehicles:unknown[]=[];try{vehicles=await inventory(req.params.organizationId);}catch{/* External vehicles remain available. */}
-  return {canManage:manager(req),settings:s?{mode:s.mode,enabled:s.enabled,banks:s.banks}:null,vehicles};
+  return {canManage:manager(req),settings:s?{mode:s.mode,enabled:s.enabled,banks:s.banks,...(manager(req)?{revision:s.revision}:{})}:null,vehicles};
  });
  app.put<{Params:Params}>(prefix+'/settings',async(req,reply)=>{
   if(!manager(req))return reply.code(403).send({error:'Somente gestores podem configurar.'});
-  const parsed=manualSettingsSchema.safeParse(req.body);if(!parsed.success)return reply.code(400).send({error:'Confira ambiente, chave completa e acessos dos bancos.'});
+  const org=req.params.organizationId;
+  const conflict=()=>reply.code(409).send({error:'A configuração mudou. Atualize a página e tente novamente.'});
+  const previous=await setting(org);
+  let candidate=req.body;
+  if(req.body && typeof req.body==='object' && 'revision' in req.body){
+   const edit=settingsEdit.safeParse(req.body);
+   if(!edit.success)return reply.code(400).send({error:'Confira os campos da configuração.'});
+   const changes=edit.data;
+   if(changes.revision!==(previous?.revision??null))return conflict();
+   // A saved secret can only be reused in its original organization and environment.
+   const saved:ManualSettingsInput|undefined=previous?.mode===changes.mode?open(previous.credentials_encrypted):undefined;
+   candidate={mode:changes.mode,enabled:changes.enabled,key:changes.key??saved?.key,banks:changes.banks.map(bank=>{
+    const existing=saved?.banks.find(item=>item.bank===bank.bank);
+    return {bank:bank.bank,username:bank.username??existing?.username,password:bank.password??existing?.password};
+   })};
+  }
+  const parsed=manualSettingsSchema.safeParse(candidate);
+  if(!parsed.success)return reply.code(400).send({error:'Confira a chave do ambiente e o usuário e a senha de cada banco novo.'});
   const v=parsed.data,banks=v.mode==='sandbox'?['PAN','C6']:v.banks.map(b=>b.bank);
-  const r=await db().from('manual_financing_settings').upsert({organization_id:req.params.organizationId,revision:randomUUID(),mode:v.mode,enabled:v.enabled,banks,credentials_encrypted:seal(v),account_hash:hashCpf(v.key),updated_by:req.user.id,updated_at:new Date().toISOString()});
-  if(r.error)throw Error('save');return {saved:true};
+  const record={organization_id:org,revision:randomUUID(),mode:v.mode,enabled:v.enabled,banks,credentials_encrypted:seal(v),account_hash:hashCpf(v.key),updated_by:req.user.id,updated_at:new Date().toISOString()};
+  const table=db().from('manual_financing_settings');
+  const write=previous?table.update(record).eq('organization_id',org).eq('revision',previous.revision):table.insert(record);
+  const result=await write.select('revision').maybeSingle();
+  if(result.error?.code==='23505'||(!result.error&&!result.data))return conflict();
+  if(result.error)throw Error('save');
+  return {saved:true};
  });
  app.post<{Params:Params}>(prefix+'/settings/test',async(req,reply)=>{
   if(!manager(req))return reply.code(403).send({error:'Somente gestores podem configurar.'});
