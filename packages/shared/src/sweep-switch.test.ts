@@ -7,6 +7,7 @@ import {
   announceSweepSwitch,
   runUnlessDisabled,
   resetSweepSwitchLogThrottle,
+  setSweepRunWrapper,
 } from "./sweep-switch.js";
 
 const quietLog = () => ({ log: vi.fn(), warn: vi.fn(), error: vi.fn() });
@@ -123,5 +124,17 @@ describe("runUnlessDisabled", () => {
 
   it("propaga o erro da função quando ligada", async () => {
     await expect(runUnlessDisabled("lead-sla", async () => { throw new Error("boom"); }, { env: {}, log: quietLog() })).rejects.toThrow("boom");
+  });
+});
+
+describe("setSweepRunWrapper (medição por rotina)", () => {
+  it("envolve só rotinas ligadas e repassa o nome", async () => {
+    const seen: string[] = [];
+    setSweepRunWrapper(async (name, fn) => { seen.push(name); return fn(); });
+    try {
+      await runUnlessDisabled("lead-sla", async () => 1, { env: {}, log: quietLog() });
+      await runUnlessDisabled("customer-nudge", async () => 1, { env: { DISABLED_SWEEPS: "customer-nudge" }, log: quietLog() });
+      expect(seen).toEqual(["lead-sla"]);
+    } finally { setSweepRunWrapper(null); }
   });
 });

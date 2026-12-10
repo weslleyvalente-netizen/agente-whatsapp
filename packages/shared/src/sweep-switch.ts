@@ -104,13 +104,18 @@ export function resetSweepSwitchLogThrottle(): void {
  * Executa `fn` somente se a rotina não estiver desligada. Quando desligada, não toca banco nem Redis e devolve `{ ran: false }`.
  * O aviso de "pulada" é limitado a 1 a cada 30 min por rotina, para não poluir o log.
  */
+type RunWrapper = <T>(name: SweepName, fn: () => Promise<T>) => Promise<T>;
+let runWrapper: RunWrapper | null = null;
+/** Registrado na partida do processo (ex.: medição de banco por rotina). Só envolve rotinas LIGADAS. */
+export function setSweepRunWrapper(w: RunWrapper | null): void { runWrapper = w; }
+
 export async function runUnlessDisabled<T>(
   name: SweepName,
   fn: () => Promise<T>,
   opts: { env?: Env; log?: SwitchLog; now?: () => number } = {}
 ): Promise<{ ran: true; value: T } | { ran: false }> {
   const env = opts.env ?? process.env;
-  if (!isSweepDisabled(name, env)) return { ran: true, value: await fn() };
+  if (!isSweepDisabled(name, env)) return { ran: true, value: await (runWrapper ? runWrapper(name, fn) : fn()) };
   const now = (opts.now ?? Date.now)();
   const last = lastSkipLog.get(name);
   if (last === undefined || now - last >= SKIP_LOG_EVERY_MS) {
