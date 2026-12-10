@@ -1,7 +1,7 @@
 import { tool, type ToolSet } from "ai";
 import { z } from "zod";
 import type { ToolsConfig } from "@aula-agente/shared";
-import { TASK_TYPES, TASK_PRIORITIES, HANDOFF_MOTIVOS, HANDOFF_URGENCIAS, DEFAULT_FOLLOWUP_AUTOMATICO } from "@aula-agente/shared";
+import { TASK_TYPES, TASK_PRIORITIES, HANDOFF_MOTIVOS, HANDOFF_URGENCIAS, DEFAULT_FOLLOWUP_AUTOMATICO, handoffBriefingSchema } from "@aula-agente/shared";
 import { createSearchKnowledgeTool } from "./search-knowledge.js";
 import { createSearchFaqTool } from "./search-faq.js";
 import { createSearchCatalogTool } from "./search-catalog.js";
@@ -59,6 +59,7 @@ function createMockRequestHumanTool() {
       motivo: z.enum(HANDOFF_MOTIVOS),
       resumo: z.string(),
       urgencia: z.enum(HANDOFF_URGENCIAS).default("normal"),
+      briefing: handoffBriefingSchema.optional(),
     }),
     execute: async ({ motivo }) => {
       return `[SIMULADO] Um consultor seria acionado agora (motivo: ${motivo}).`;
