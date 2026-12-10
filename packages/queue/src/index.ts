@@ -15,6 +15,8 @@ export {
   getCustomerAudioRetentionQueue,
   getStoreChatMediaQueue,
   getChatMediaRetentionQueue,
+  ROUTINE_QUEUE_JOB_OPTIONS,
+  ROUTINE_QUEUE_NAMES,
 } from "./queues.js";
 export type {
   ProcessMessageJobData,
