@@ -3,7 +3,7 @@ import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {createClient} from '@supabase/supabase-js';
 import {z} from 'zod';
 import {bankSchema,type ManualSettingsInput,manualLiveSchema,manualSandboxSchema,manualSettingsSchema,manualVehicleDetailsSchema,manualFinancingCompatibility} from '@aula-agente/shared';
-import {getAdminClient,encryptCpf,decryptCpf,hashCpf,CredProManualClient,CredProManualError} from '@aula-agente/database';
+import {monthEndPlan,saoPauloDate,getAdminClient,encryptCpf,decryptCpf,hashCpf,CredProManualClient,CredProManualError} from '@aula-agente/database';
 import {authMiddleware} from '../../middleware/auth.js';
 import {isManager} from '../../lib/lead-visibility.js';
 import {providerPayload,publicCase,sandboxApplication} from './payload.js';
@@ -96,6 +96,61 @@ export default async function manualFinancingRoutes(app:FastifyInstance){
   const owner=(row.conversations as unknown as {assigned_to:string|null}).assigned_to??(row.opportunities as unknown as {owner_id:string|null}).owner_id;
   return owner===user?row:null;
  }
+ async function enroll(org:string,row:any,actor:string,body:unknown,reply:import('fastify').FastifyReply){
+  if(!row || row.mode!=='live' || row.state!=='completed' || row.revoked_at || row.requery_parent ||
+     !row.banks.every((b:string)=>row.results.some((r:any)=>r.bank===b && r.status==='rejected')))
+   return reply.code(409).send({error:'A ficha precisa ter recusa de crédito de todos os bancos.'});
+  const plan=monthEndPlan(org,row.submitted_at,row.banks);
+  if(!plan || plan.due<saoPauloDate())return reply.code(409).send({error:'Sem data disponível nas regras de reconsulta configuradas para estes bancos.'});
+  const confirmed=z.object({authorized:z.literal(true),due:z.literal(plan.due)}).strict().safeParse(body);
+  if(!confirmed.success)return reply.code(400).send({error:'Confirme a autorização do cliente para esta reconsulta e data.'});
+  const application=open(row.application_encrypted);
+  const result=await db().rpc('enroll_financing_requery',{p_org:org,p_case:row.id,p_actor:actor,p_due:plan.due,p_cpf_hash:hashCpf(application.customer.cpf)});
+  if(result.error)throw Error('schedule');
+  if(!result.data)return reply.code(409).send({error:'Confira o vínculo do CPF com uma única oportunidade aberta de financiamento e o histórico de reconsulta.'});
+  return {scheduled:plan.due};
+ }
+ function requeryInfo(row:any){
+  if(!row || row.mode!=='live' || row.revoked_at || row.requery_parent || row.state!=='completed' ||
+   !row.banks.every((b:string)=>row.results.some((r:any)=>r.bank===b && r.status==='rejected')))return null;
+  const due=monthEndPlan(row.organization_id,row.submitted_at,row.banks)?.due;
+  if(row.requery_authorized_at)return due && row.requery_due===due && due>=saoPauloDate()?{due,authorized:true}:null;
+  return due && due>=saoPauloDate()?{due,authorized:false}:null;
+ }
+ app.get<{Params:Params;Querystring:{after?:string}}>(prefix+'/month-end',async(req,reply)=>{
+  if(req.query.after&&!uuid.safeParse(req.query.after).success)return reply.code(400).send({error:'Página inválida.'});
+  const result=await db().rpc('list_financing_month_end',{p_org:req.params.organizationId,p_actor:req.user.id,p_manager:manager(req),
+   p_after:req.query.after??null,p_limit:51});
+  if(result.error)throw Error('month end list');
+  const items=result.data.slice(0,50);
+  return {items:items.map((row:any)=>{const app=open(row.application_encrypted);return {
+   id:row.id,name:app.customer.name,vehicle:[app.vehicle.marca,app.vehicle.modelo,app.vehicle.ano].join(' '),
+   banks:row.banks,info:requeryInfo(row),origin:row.ai_origin?'WhatsApp':'Manual'
+  };}),after:result.data.length>50?items[49].id:null};
+ });
+ app.post<{Params:Params}>(prefix+'/cases/:caseId/month-end',async(req,reply)=>{
+  const {organizationId,caseId}=req.params;
+  let row=await owned(req);
+  if(!row && uuid.safeParse(caseId).success){
+   const link=await db().from('conversation_financing').select('conversation_id').eq('organization_id',organizationId)
+    .eq('case_id',caseId).is('cancelled_at',null).maybeSingle();
+   if(link.error)throw Error('link');
+   if(link.data && (manager(req)||(await assignedConversationFinancing(organizationId,link.data.conversation_id,req.user.id))?.case_id===caseId)){
+    const item=await db().from('manual_financing_cases').select('*').eq('organization_id',organizationId).eq('id',caseId).eq('ai_origin',true).single();
+    if(item.error)throw Error('case');
+    row=item.data;
+   }
+  }
+  return enroll(organizationId,row,req.user.id,req.body,reply);
+ });
+ app.post<{Params:{organizationId:string;conversationId:string}}>(prefix+'/conversations/:conversationId/month-end',async(req,reply)=>{
+  const {organizationId,conversationId}=req.params;
+  const link=await assignedConversationFinancing(organizationId,conversationId,req.user.id);
+  if(!link?.case_id||link.cancelled_at)return reply.code(404).send({error:'Ficha indisponível.'});
+  const row=await db().from('manual_financing_cases').select('*').eq('organization_id',organizationId).eq('id',link.case_id).single();
+  if(row.error)throw Error('lookup');
+  return enroll(organizationId,row.data,req.user.id,req.body,reply);
+ });
  app.post<{Params:{organizationId:string;conversationId:string}}>(prefix+'/conversations/:conversationId/cancel',async(req,reply)=>{
   const {organizationId,conversationId}=req.params;
   const row=await assignedConversationFinancing(organizationId,conversationId,req.user.id);
@@ -108,17 +163,17 @@ export default async function manualFinancingRoutes(app:FastifyInstance){
   const {organizationId,conversationId}=req.params;
   const row=await assignedConversationFinancing(organizationId,conversationId,req.user.id);
   if(!row)return {summary:null};
-  const item=row.case_id?await db().from('manual_financing_cases').select('state,results,revoked_at').eq('id',row.case_id).eq('organization_id',organizationId).eq('ai_origin',true).single():null;
+  const item=row.case_id?await db().from('manual_financing_cases').select('state,results,revoked_at,banks,submitted_at,mode,organization_id,requery_parent,requery_due,requery_authorized_at').eq('id',row.case_id).eq('organization_id',organizationId).eq('ai_origin',true).single():null;
   if(item?.error)throw Error('summary');
   const revoked=row.cancelled_at||item?.data?.revoked_at||(!row.case_id&&Date.parse(row.expires_at)<=Date.now());
   if(revoked)return {summary:null};
   const application=open(row.application_encrypted);
-  return {summary:{model:[application.vehicle.marca,application.vehicle.modelo].join(' '),down:application.downPayment,banks:row.banks,state:item?.data?.state??'awaiting_consent',results:item?.data?.results??[]}};
+  return {summary:{requery:requeryInfo(item?.data),model:[application.vehicle.marca,application.vehicle.modelo].join(' '),down:application.downPayment,banks:row.banks,state:item?.data?.state??'awaiting_consent',results:item?.data?.results??[]}};
  });
  app.get<{Params:Params}>(prefix+'/cases',async(req)=>{
   let q=db().from('manual_financing_cases').select('*').not('seller_id','is',null).eq('organization_id',req.params.organizationId).order('created_at',{ascending:false}).limit(50);
   if(!manager(req))q=q.eq('seller_id',req.user.id);
-  const r=await q;if(r.error)throw Error('history');return {cases:(r.data??[]).map(row=>publicCase(row,open(row.application_encrypted)))};
+  const r=await q;if(r.error)throw Error('history');return {cases:(r.data??[]).map(row=>({...publicCase(row,open(row.application_encrypted)),requery:requeryInfo(row),isRequery:!!row.requery_parent}))};
  });
  app.post<{Params:Params}>(prefix+'/cases',async(req,reply)=>{
   const key=uuid.safeParse(req.headers['idempotency-key']);if(!key.success)return reply.code(400).send({error:'Referência da ficha inválida.'});

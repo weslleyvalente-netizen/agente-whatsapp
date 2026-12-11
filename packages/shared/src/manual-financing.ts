@@ -50,3 +50,11 @@ export type ManualLiveInput=z.infer<typeof manualLiveSchema>;
 export type ManualSettingsInput=z.infer<typeof manualSettingsSchema>;
 export type ManualBank=typeof CREDPRO_BANKS[number];
 export type ManualCaseState='prepared'|'submitting'|'processing'|'completed'|'creation_unknown'|'failed'|'cancelled';
+
+// Each organization's agreement defines which banks allow the operation and the
+// minimum elapsed calendar days for each bank. Missing policy disables enrollment.
+export const monthEndPolicySchema=z.object({
+ banks:z.array(z.object({bank:bankSchema,minDays:z.number().int().nonnegative()}).strict()).min(1),
+ businessDaysBeforeClose:z.number().int().min(0).max(5).default(0),
+ calendar:z.object({years:z.array(z.number().int()).min(1),holidays:z.array(z.string().date())}).strict(),
+}).strict();

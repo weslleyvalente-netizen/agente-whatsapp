@@ -15,6 +15,7 @@ import { startStoreChatMediaWorker, startChatMediaRetentionWorker } from "./work
 import { startStoreCustomerAudioWorker, startCustomerAudioRetentionWorker } from "./workers/store-customer-audio.js";
 import { startFetchProfilePictureWorker } from "./workers/fetch-profile-picture.js";
 
+import {startMonthEndFinancingWorker} from './workers/month-end-financing.js';
 import {startConversationFinancingWorker} from './workers/conversation-financing.js';
 import { startFinancingWorker } from './workers/financing.js';
 
@@ -40,6 +41,7 @@ async function main() {
     startFetchProfilePictureWorker(),
   ];
 
+  if (process.env.CREDPRO_MONTH_END_POLICIES) workers.push(await startMonthEndFinancingWorker());
   if (process.env.FINANCING_AI_ENABLED === 'true') workers.push(await startConversationFinancingWorker());
   if (process.env.FINANCING_MODE === 'mock') workers.push(await startFinancingWorker());
 

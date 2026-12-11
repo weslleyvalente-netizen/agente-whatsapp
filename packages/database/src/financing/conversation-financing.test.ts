@@ -11,13 +11,14 @@ beforeAll(async()=>{
  create table organizations(id uuid primary key);
  create table conversations(id uuid primary key, organization_id uuid,contact_id uuid,status text default 'open',is_human_takeover boolean default false,assigned_to uuid);
  create table opportunities(id uuid primary key,created_at timestamptz default now(),organization_id uuid,contact_id uuid,operation text default 'financing',status text default 'open',stage text default 'qualification',owner_id uuid,next_action text, waiting_on text,last_progress_at timestamptz);
- create table conversation_qualifications(organization_id uuid,conversation_id uuid,opportunity_id uuid);
+ create table conversation_qualifications(organization_id uuid,conversation_id uuid,opportunity_id uuid,contact_id uuid,cpf_hash text);
  create table messages(id uuid primary key default gen_random_uuid(),organization_id uuid,conversation_id uuid,role text,content text,media_type text,created_at timestamptz default clock_timestamp(),evolution_message_id text default 'delivered',metadata jsonb);
  create table opportunity_events(organization_id uuid,opportunity_id uuid,event_type text,previous_value jsonb,new_value jsonb,evidence text,changed_by_type text);
  insert into organizations values('${org}');`);
  await db.exec(migration('20261022124000_manual_financing'));
  await db.exec(migration('20261209120000_conversation_financing'));
  await db.exec(migration('20261209135344_natural_financing_reply'));
+ await db.exec(migration('20261210150000_month_end_financing'));
  rev=(await q("insert into manual_financing_settings(organization_id,mode,enabled,credentials_encrypted,account_hash,banks,updated_by) values($1,'live',true,'sealed',$2,array['BV','PAN'],$3) returning revision",[org,account,seller]))[0].revision;
 },30000);
 afterAll(()=>db.close());
@@ -96,5 +97,31 @@ describe('single WhatsApp financing request',()=>{
  });
  it('keeps raw cases and automatic dispatch inaccessible to browser roles',async()=>{
   expect((await q("select has_function_privilege('authenticated','start_conversation_financing(uuid)','EXECUTE') ok, has_table_privilege('anon','conversation_financing','select') exposed"))[0]).toEqual({ok:false,exposed:false});
+ });
+});
+
+describe('real closing-month gate with synthetic records',()=>{
+ it.each(['success','declined_and_error','revocation','sale','stale_config','no_consent','missed_day'])('%s',async(scenario)=>{
+  const f=await fixture(), digest=randomUUID();
+  await q('update conversation_qualifications set contact_id=$2,cpf_hash=$3 where opportunity_id=$1',[f.opp,contact,digest]);
+  const banks=['BV','PAN'];
+  const results=banks.map(bank=>({bank,status:bank==='PAN'&&scenario==='declined_and_error'?'error':'rejected'}));
+  const root=(await q(`insert into manual_financing_cases(organization_id,seller_id,idempotency_key,fingerprint,config_revision,account_hash,
+  mode,application_encrypted,credentials_encrypted,banks,state,submitted_at,provider_id,results,consent_expires_at)
+  values($1,$2,gen_random_uuid(),'f',$3,$4,'live','sealed','old',$5,'completed',now()-interval '15 days',floor(random()*1000000000)::bigint,$6,now()-interval '12 days') returning id`,
+  [org,seller,rev,account,banks,JSON.stringify(results)]))[0].id;
+  const today="(now() at time zone 'America/Sao_Paulo')::date";
+  const enroll=async()=>(await q('select enroll_financing_requery($1,$2,$3,$4,'+today+') ok',[org,root,seller,digest]))[0].ok;
+  if(scenario!=='no_consent')expect(await enroll()).toBe(scenario!=='declined_and_error');
+  if(scenario==='revocation')await q('select manual_financing_cancel($1,$2)',[org,root]);
+  if(scenario==='sale'){await q("update opportunities set status='won' where id=$1",[f.opp]);await q("update opportunities set status='open' where id=$1",[f.opp]);}
+  await q("update manual_financing_accounts set next_call_at='-infinity'");
+  const claim=async()=>(await q('select claim_financing_requery($1,$2,'+today+(scenario==='missed_day'?'+1':'')+',$3,0,$4,$5) id',[org,root,banks,scenario==='stale_config'?randomUUID():rev,digest]))[0].id;
+  const id=await claim();expect(Boolean(id)).toBe(scenario==='success');expect(await claim()).toBeNull();
+  if(id){
+   expect((await q('select credentials_encrypted,state from manual_financing_cases where id=$1',[id]))[0]).toEqual({credentials_encrypted:'sealed',state:'submitting'});
+   await q('select manual_financing_cancel($1,$2)',[org,root]);
+   expect((await q('select state from manual_financing_cases where id=$1',[id]))[0].state).toBe('cancelled');
+  }
  });
 });
